@@ -28,6 +28,7 @@ def _enums() -> dict[str, tuple]:
             "code_execution": config.CODE_EXECUTION_MODES,
             "permission_mode": config.PERMISSION_MODE_CHOICES,
             "opik_mode": config.OPIK_MODES,
+            "browser_site_policy": config.BROWSER_SITE_POLICIES,
         })
     return _ENUMS
 

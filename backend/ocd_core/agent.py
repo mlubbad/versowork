@@ -779,6 +779,8 @@ TOOL_LABELS = {
     "spawn_subagent": ("Delegating to subagent", "Subagent finished", "users"),
     "exit_plan_mode": ("Preparing plan", "Plan ready for review", "clipboard-list"),
     "authenticate":  ("Signing in connector", "Connector signed in", "key"),
+    "browser_tab":   ("Using browser tab", "Used browser tab", "globe"),
+    "computer_use":  ("Operating desktop", "Operated desktop", "terminal"),
 }
 
 
@@ -845,6 +847,14 @@ def _tool_input(name: str, args: dict) -> str:
         return (f"{desc} — {prompt}" if prompt else desc)[:300]
     if name == "exit_plan_mode":
         return (args.get("plan") or "").strip()[:2000]
+    if name == "browser_tab":
+        act = (args.get("action") or "").strip()
+        target = args.get("ref") or args.get("url") or args.get("value") or ""
+        return f"{act} {target}".strip()[:300]
+    if name == "computer_use":
+        act = (args.get("action") or "").strip()
+        target = args.get("app") or args.get("ref") or args.get("text") or ""
+        return f"{act} {target}".strip()[:300]
     return json.dumps(args, default=str)[:300]
 
 
@@ -1116,6 +1126,36 @@ async def _run_one_tool(name, args, tc_id, active_project, goal, top_k,
                    "summary": detail[:200]}
             if not ok:
                 out["error"] = detail
+            return out
+
+        if name == "computer_use":
+            from . import computer_use
+            out_res = await computer_use.execute_computer_use(dict(args or {}))
+            ok = bool(out_res.get("ok"))
+            out = {
+                "id": tc_id,
+                "name": name,
+                "ok": ok,
+                "result": out_res.get("result", ""),
+                "summary": out_res.get("summary", out_res.get("result", "")[:300]),
+            }
+            if not ok:
+                out["error"] = out_res.get("error") or out_res.get("result", "Computer use failed.")
+            return out
+
+        if name == "browser_tab":
+            from . import browser_bridge
+            out_res = await browser_bridge.execute_browser_tab(args)
+            ok = bool(out_res.get("ok"))
+            out = {
+                "id": tc_id,
+                "name": name,
+                "ok": ok,
+                "result": out_res.get("result", ""),
+                "summary": out_res.get("summary", out_res.get("result", "")[:300]),
+            }
+            if not ok:
+                out["error"] = out_res.get("error") or out_res.get("result", "Browser action failed.")
             return out
 
         if name in ("text_editor", "memory"):
@@ -1472,8 +1512,23 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
         # HITL-gated (sensitive), so it can never run a host login CLI silently.
         if auth_flows.enabled():
             tools.append(AUTHENTICATE_TOOL)
+        if not str(turn_id).startswith("ext_"):
+            from . import browser_bridge, computer_use
+            if browser_bridge.hub.has_live_connection():
+                tools.append(browser_bridge.BROWSER_TAB_TOOL)
+            if settings.get_settings().get("computer_use_enabled", False):
+                tools.append(computer_use.COMPUTER_USE_TOOL)
     if extra_tools:
-        tools.extend(extra_tools)
+        existing_names = {
+            t["function"]["name"]
+            for t in tools
+            if isinstance(t, dict) and isinstance(t.get("function"), dict)
+        }
+        tools.extend(
+            t for t in extra_tools
+            if not (isinstance(t, dict) and isinstance(t.get("function"), dict)
+                    and t["function"].get("name") in existing_names)
+        )
     # H6: enforce tool enablement at DISPATCH, not just by which schemas we send.
     # Only names present in this turn's assembled tool set may execute, so a
     # hallucinated or injected tool call cannot reach the dispatcher.
@@ -1708,7 +1763,7 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                                    "(ask what to adjust if unclear) and call exit_plan_mode "
                                    "again.")})
                 continue
-            if plan_mode and permissions.is_sensitive(name):
+            if plan_mode and permissions.is_sensitive(name, args):
                 yield {"type": "tool_error", "id": tc.id, "name": name,
                        "text": "Blocked in plan mode — research only, then present a plan."}
                 blocked_outcomes.append({"id": tc.id, "name": name, "ok": False,
@@ -1835,12 +1890,65 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                         calls.append((tc.id, name, args))
                         continue
                     # _decision == "ask" -> fall through to the existing HITL prompt below
+            # Browser Extension site policy gate (SKY-1151): enforced independently of
+            # general perm_mode so a user with perm_mode="auto" still gets prompted when
+            # browser_site_policy="ask" (and blocked domains / chrome:// are hard-denied).
+            _force_domain_hitl = False
+            _domain_explicit_allow = False
+            if name == "browser_tab":
+                from . import browser_bridge
+                _b_url = await browser_bridge.resolve_target_tab_url(args)
+                _b_dec, _b_reason = browser_bridge.check_url_policy(
+                    _b_url, str(args.get("action", ""))
+                )
+                if _b_dec == "deny":
+                    yield {"type": "tool_error", "id": tc.id, "name": name,
+                           "text": _b_reason}
+                    blocked_outcomes.append({"id": tc.id, "name": name, "ok": False,
+                        "skip_breaker": True,
+                        "result": f"BLOCKED: {_b_reason}"})
+                    continue
+                if _b_dec == "ask":
+                    if not turn_id:
+                        yield {"type": "tool_error", "id": tc.id, "name": name,
+                               "text": "Blocked: browser mutation requires interactive approval."}
+                        blocked_outcomes.append({"id": tc.id, "name": name, "ok": False,
+                            "skip_breaker": True,
+                            "result": "BLOCKED: browser mutation requires interactive user approval."})
+                        continue
+                    _force_domain_hitl = True
+                elif _b_dec == "allow" and perm_mode != "strict":
+                    _domain_explicit_allow = True
+            elif name == "computer_use":
+                from . import computer_use
+                _cu_settings = settings.get_settings()
+                if not _cu_settings.get("computer_use_enabled", False) and str(args.get("action", "")).lower() != "status":
+                    yield {"type": "tool_error", "id": tc.id, "name": name,
+                           "text": "Computer Use is disabled in Settings."}
+                    blocked_outcomes.append({"id": tc.id, "name": name, "ok": False,
+                        "skip_breaker": True,
+                        "result": "BLOCKED: Computer Use is disabled in Settings -> Desktop app -> General."})
+                    continue
+                if permissions.is_sensitive(name, args):
+                    if _cu_settings.get("computer_use_require_approval", True):
+                        if not turn_id:
+                            yield {"type": "tool_error", "id": tc.id, "name": name,
+                                   "text": "Blocked: desktop action requires interactive approval."}
+                            blocked_outcomes.append({"id": tc.id, "name": name, "ok": False,
+                                "skip_breaker": True,
+                                "result": "BLOCKED: desktop mutation requires interactive user approval."})
+                            continue
+                        _force_domain_hitl = True
+                    elif perm_mode != "strict":
+                        _domain_explicit_allow = True
             # HITL: suspend for a user decision before running a sensitive tool. Pass
             # args so a memory *mutation* (create/delete/…) is gated even though the
             # memory tool is otherwise read-only "safe".
-            if (gate_on and not domain_gate_prompted and not _hook_allows
-                    and (_hook_forces_ask
-                         or permissions.requires_approval(name, perm_mode, args))):
+            if (bool(turn_id) and not domain_gate_prompted and not _hook_allows
+                    and (_force_domain_hitl
+                         or (gate_on and not _domain_explicit_allow and (
+                             _hook_forces_ask
+                             or permissions.requires_approval(name, perm_mode, args))))):
                 yield {"type": "approval_required", "turn_id": turn_id, "id": tc.id,
                        "name": name, "input": _tool_input(name, args)}
                 permissions.registry.describe(

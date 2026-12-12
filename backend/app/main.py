@@ -35,7 +35,9 @@ from .routes import (  # noqa: E402
     agent,
     auth,
     bigquery,
+    browser_bridge,
     code,
+    computer_use,
     conversations,
     cowork,
     harness,
@@ -109,8 +111,18 @@ async def _workspace_forbidden(_: Request, __: tenancy.WorkspaceForbidden) -> JS
     return JSONResponse({"detail": "not found"}, status_code=404)
 
 # Health probes are always reachable (no token, any host) so the shell's readiness
-# gate and monitors work before/around auth.
-_UNAUTH_PATHS = frozenset({"/healthz", "/readyz"})
+# gate and monitors work before/around auth. Extension-facing browser-bridge endpoints
+# enforce their own strict Origin (chrome-extension:// | moz-extension://) + dedicated
+# Keychain-stored X-Verso-Bridge-Token / 6-digit one-time pairing code so the master
+# OCD_API_TOKEN is never exposed to the browser.
+_UNAUTH_PATHS = frozenset({
+    "/healthz",
+    "/readyz",
+    "/browser-bridge/pair/exchange",
+    "/browser-bridge/ping",
+    "/browser-bridge/context",
+    "/browser-bridge/quick-ask",
+})
 
 
 # S: per-launch shared-secret token. The desktop shell mints a random token, passes
@@ -153,6 +165,7 @@ _origins = os.environ.get(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in _origins if o.strip()],
+    allow_origin_regex=r"^(chrome-extension|moz-extension|safari-web-extension)://[A-Za-z0-9._-]+$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -182,3 +195,5 @@ app.include_router(cowork.router)
 app.include_router(scheduler_routes.router)
 app.include_router(workspaces.router)
 app.include_router(harness.router)
+app.include_router(browser_bridge.router)
+app.include_router(computer_use.router)

@@ -6,6 +6,14 @@
 import { useEffect, useState } from "react";
 
 import {
+  type ComputerUseStatus,
+  emergencyStopComputerUse,
+  getComputerUseStatus,
+  installComputerUseDriver,
+  requestComputerUsePermissions,
+  updateComputerUsePolicy,
+} from "../../api/client";
+import {
   checkForUpdate,
   getAppVersion,
   installUpdate,
@@ -18,6 +26,23 @@ import { type DesktopPrefs, loadDesktopPrefs, saveDesktopPrefs } from "../../sta
 import { IS_MAC } from "../../state/shortcuts";
 import { LockedButton, Row, Section, Toggle } from "./controls";
 
+const DEFAULT_CU: ComputerUseStatus = {
+  enabled: false,
+  require_approval: true,
+  denied_apps: ["1Password", "Bitwarden", "Keychain Access", "Credential Manager"],
+  platform: IS_MAC ? "darwin-arm64" : "windows-x86_64",
+  driver_installed: false,
+  driver_source: "missing",
+  driver_path: null,
+  driver_version: null,
+  pinned_release_version: "0.73.7",
+  pinned_asset: null,
+  pinned_sha256: null,
+  accessibility: "unknown",
+  screen_recording: "unknown",
+  permission_detail: "",
+};
+
 export function DesktopGeneralPage() {
   const desktop = isTauri();
   const [prefs, setPrefs] = useState<DesktopPrefs>(loadDesktopPrefs);
@@ -26,11 +51,106 @@ export function DesktopGeneralPage() {
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateCheck | null>(null); // null = not checked
   const [busy, setBusy] = useState(false);
+  const [cu, setCu] = useState<ComputerUseStatus>(DEFAULT_CU);
+  const [cuBusy, setCuBusy] = useState(false);
+  const [cuErr, setCuErr] = useState<string | null>(null);
+  const [deniedDraft, setDeniedDraft] = useState("");
 
   useEffect(() => {
     void isLaunchAtLogin().then(setLogin);
     void getAppVersion().then(setVersion);
-  }, []);
+    if (desktop) {
+      void getComputerUseStatus()
+        .then(setCu)
+        .catch(() => {});
+    }
+  }, [desktop]);
+
+  const toggleCuEnabled = async (on: boolean) => {
+    setCuErr(null);
+    try {
+      const next = await updateComputerUsePolicy({ enabled: on });
+      setCu((prev) => ({ ...prev, ...next }));
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Failed to update Computer Use.");
+    }
+  };
+
+  const toggleCuApproval = async (on: boolean) => {
+    setCuErr(null);
+    try {
+      const next = await updateComputerUsePolicy({ require_approval: on });
+      setCu((prev) => ({ ...prev, ...next }));
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Failed to update approval policy.");
+    }
+  };
+
+  const onInstallDriver = async () => {
+    setCuBusy(true);
+    setCuErr(null);
+    try {
+      const res = await installComputerUseDriver();
+      setCu(res.status);
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Driver installation failed.");
+    } finally {
+      setCuBusy(false);
+    }
+  };
+
+  const onGrantPerms = async () => {
+    setCuBusy(true);
+    setCuErr(null);
+    try {
+      const res = await requestComputerUsePermissions();
+      setCu((prev) => ({ ...prev, ...res.status }));
+      const refreshed = await getComputerUseStatus();
+      setCu(refreshed);
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Permission check failed.");
+    } finally {
+      setCuBusy(false);
+    }
+  };
+
+  const onEmergencyStop = async () => {
+    setCuBusy(true);
+    setCuErr(null);
+    try {
+      const res = await emergencyStopComputerUse();
+      setCu((prev) => ({ ...prev, ...res.status }));
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Emergency stop failed.");
+    } finally {
+      setCuBusy(false);
+    }
+  };
+
+  const onAddDeniedApp = async () => {
+    const app = deniedDraft.trim();
+    if (!app) return;
+    setDeniedDraft("");
+    try {
+      const next = await updateComputerUsePolicy({
+        denied_apps: [...cu.denied_apps, app],
+      });
+      setCu((prev) => ({ ...prev, ...next }));
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Failed to update denied apps.");
+    }
+  };
+
+  const onRemoveDeniedApp = async (app: string) => {
+    try {
+      const next = await updateComputerUsePolicy({
+        denied_apps: cu.denied_apps.filter((x) => x !== app),
+      });
+      setCu((prev) => ({ ...prev, ...next }));
+    } catch (e) {
+      setCuErr(e instanceof Error ? e.message : "Failed to remove app.");
+    }
+  };
 
   // Persisting fires the desktop-prefs change event; App applies the hotkey / tells
   // the shell about close-to-tray (single source of truth in state/desktopPrefs).
@@ -148,26 +268,122 @@ export function DesktopGeneralPage() {
         {installErr && <p className="settings-err">{installErr}</p>}
       </Section>
       <Section title="Computer use">
+        {cuErr && <p className="settings-err">{cuErr}</p>}
         <Row
           label="Enable computer use"
-          badge="Beta"
-          desc="Let Claude take screenshots and control your keyboard and mouse in apps you allow."
-          locked
+          badge="macOS & Windows"
+          desc="Operate desktop apps via native Accessibility Trees (AXUIElement / Windows UIA) in the background without stealing your cursor."
         >
-          <Toggle label="Enable computer use" on={false} disabled />
+          <Toggle
+            label="Enable computer use"
+            on={cu.enabled}
+            disabled={!desktop}
+            onChange={(v) => void toggleCuEnabled(v)}
+          />
+        </Row>
+        <Row
+          label="Background driver"
+          desc={
+            cu.driver_installed
+              ? `Installed (v${cu.driver_version ?? cu.pinned_release_version} · ${cu.driver_source})`
+              : `On-demand SHA-256 verified MIT driver (v${cu.pinned_release_version} for ${cu.platform}).`
+          }
+        >
+          <div className="set-btn-row">
+            {!cu.driver_installed && (
+              <button
+                className="set-btn primary"
+                disabled={!desktop || cuBusy}
+                onClick={() => void onInstallDriver()}
+              >
+                {cuBusy ? "Installing…" : "Install driver"}
+              </button>
+            )}
+            {cu.enabled && (
+              <button
+                className="set-btn danger"
+                disabled={!desktop || cuBusy}
+                onClick={() => void onEmergencyStop()}
+              >
+                Emergency stop
+              </button>
+            )}
+          </div>
+        </Row>
+        <Row
+          label="Require approval before actions"
+          desc="Prompt for interactive confirmation before clicking, typing, or opening apps."
+        >
+          <Toggle
+            label="Require approval before actions"
+            on={cu.require_approval}
+            disabled={!desktop}
+            onChange={(v) => void toggleCuApproval(v)}
+          />
         </Row>
         <Row
           label="Denied apps"
-          desc="Any request Claude makes to access these apps is automatically rejected."
-          locked
+          desc="Any request to inspect or control these apps is automatically rejected."
+          stacked={desktop}
         >
-          <LockedButton>Add app</LockedButton>
+          {!desktop ? (
+            <LockedButton>Add app</LockedButton>
+          ) : (
+            <>
+              <div className="set-btn-row" style={{ marginTop: 6 }}>
+                <input
+                  className="set-input"
+                  placeholder="e.g. Terminal"
+                  aria-label="Denied app name"
+                  value={deniedDraft}
+                  onChange={(e) => setDeniedDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void onAddDeniedApp();
+                  }}
+                />
+                <button className="set-btn" onClick={() => void onAddDeniedApp()}>
+                  Add app
+                </button>
+              </div>
+              {cu.denied_apps.length > 0 && (
+                <div className="filter-chips" style={{ marginTop: 8 }}>
+                  {cu.denied_apps.map((app) => (
+                    <button
+                      key={app}
+                      type="button"
+                      className="filter-chip"
+                      aria-label={`Remove denied app ${app}`}
+                      onClick={() => void onRemoveDeniedApp(app)}
+                    >
+                      {app} ✕
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </Row>
-        <Row label="Accessibility" locked>
-          <span className="set-muted">Not supported</span>
+        <Row label="Accessibility">
+          {cu.accessibility === "granted" ? (
+            <span className="set-muted">Granted</span>
+          ) : desktop && cu.driver_installed ? (
+            <button className="set-btn" disabled={cuBusy} onClick={() => void onGrantPerms()}>
+              Check / Grant
+            </button>
+          ) : (
+            <span className="set-muted">{desktop ? cu.accessibility : "Open desktop app"}</span>
+          )}
         </Row>
-        <Row label="Screen recording" locked>
-          <span className="set-muted">Not supported</span>
+        <Row label="Screen recording">
+          {cu.screen_recording === "granted" ? (
+            <span className="set-muted">Granted</span>
+          ) : desktop && cu.driver_installed ? (
+            <button className="set-btn" disabled={cuBusy} onClick={() => void onGrantPerms()}>
+              Check / Grant
+            </button>
+          ) : (
+            <span className="set-muted">{desktop ? cu.screen_recording : "Open desktop app"}</span>
+          )}
         </Row>
       </Section>
     </>

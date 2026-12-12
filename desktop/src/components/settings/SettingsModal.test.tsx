@@ -99,10 +99,11 @@ describe("SettingsModal shell", () => {
     expect(logout).toHaveAttribute("title", expect.stringContaining("Not available"));
   });
 
-  it("Claude in Chrome page renders its disabled site-permission controls", () => {
+  it("Browser in Chrome page renders live pairing and site-permission controls", () => {
     renderShell("chrome");
-    expect(screen.getByLabelText("Site permissions")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add website" })).toBeDisabled();
+    expect(screen.getByLabelText("Site permissions")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate pairing code" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add website" })).toBeEnabled();
   });
 
   // Every reference-faithful inert page mounts and its signature control is

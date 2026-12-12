@@ -24,7 +24,7 @@ from . import tenancy
 # Read-only information tools never need approval, even in ``ask`` mode.
 SAFE_TOOLS = frozenset({
     "search_schema", "search_project_knowledge", "search_past_chats", "web_search",
-    "deep_research", "web_fetch", "memory",
+    "deep_research", "web_fetch", "memory", "browser_tab", "computer_use",
 })
 # Builtins that run code, touch the filesystem, or hit a database → always sensitive.
 # `authenticate` runs a host login CLI (opens a browser for OAuth consent).
@@ -33,11 +33,15 @@ SENSITIVE_TOOLS = frozenset({
 })
 
 
-def is_sensitive(name: str) -> bool:
+def is_sensitive(name: str, args: dict | None = None) -> bool:
     """A tool is sensitive if it runs code/commands, writes files, hits a DB, or calls
     an external service (MCP servers, REST connectors, and unknown plugin tools)."""
     if name in SENSITIVE_TOOLS:
         return True
+    if name == "browser_tab":
+        return _is_browser_mutation(name, args)
+    if name == "computer_use":
+        return _is_computer_use_mutation(name, args)
     if name in SAFE_TOOLS:
         return False
     # External / user-supplied tools default to sensitive (fail-safe).
@@ -56,10 +60,29 @@ def _is_memory_mutation(name: str, args: dict | None) -> bool:
     return cmd not in ("", "view")
 
 
+def _is_browser_mutation(name: str, args: dict | None) -> bool:
+    if name != "browser_tab":
+        return False
+    act = str((args or {}).get("action", "")).strip().lower() if isinstance(args, dict) else ""
+    return act not in ("list_tabs", "snapshot", "extract_table", "capture_tab")
+
+
+def _is_computer_use_mutation(name: str, args: dict | None) -> bool:
+    if name != "computer_use":
+        return False
+    act = str((args or {}).get("action", "")).strip().lower() if isinstance(args, dict) else ""
+    return act not in ("status", "list_windows", "accessibility_tree", "screenshot")
+
+
 def requires_approval(name: str, mode: str | None, args: dict | None = None) -> bool:
     m = (mode or "auto").strip().lower()
     if m == "ask":
-        return is_sensitive(name) or _is_memory_mutation(name, args)
+        return (
+            is_sensitive(name, args)
+            or _is_memory_mutation(name, args)
+            or _is_browser_mutation(name, args)
+            or _is_computer_use_mutation(name, args)
+        )
     if m == "auto":
         return False
     # "strict" — and any UNRECOGNIZED mode — fails closed: prompt for every tool. A

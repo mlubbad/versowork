@@ -69,4 +69,76 @@ describe("DesktopGeneralPage (desktop shell)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     expect(await screen.findByText(/latest version/i)).toBeInTheDocument();
   });
+
+  it("Computer use section toggles enablement, installs driver, and adds denied apps (SKY-1152)", async () => {
+    const client = await import("../../api/client");
+    vi.spyOn(client, "getComputerUseStatus").mockResolvedValue({
+      enabled: false,
+      require_approval: true,
+      denied_apps: ["1Password"],
+      platform: "windows-x86_64",
+      driver_installed: false,
+      driver_source: "missing",
+      driver_path: null,
+      driver_version: null,
+      pinned_release_version: "0.73.7",
+      pinned_asset: "cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
+      pinned_sha256: "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3",
+      accessibility: "driver_missing",
+      screen_recording: "driver_missing",
+      permission_detail: "",
+    });
+    const policySpy = vi.spyOn(client, "updateComputerUsePolicy").mockImplementation(async (patch) => ({
+      enabled: patch.enabled ?? true,
+      require_approval: patch.require_approval ?? true,
+      denied_apps: patch.denied_apps ?? ["1Password"],
+      platform: "windows-x86_64",
+      driver_installed: true,
+      driver_source: "managed",
+      driver_path: "C:\\cua-driver.exe",
+      driver_version: "0.73.7",
+      pinned_release_version: "0.73.7",
+      pinned_asset: null,
+      pinned_sha256: null,
+      accessibility: "granted",
+      screen_recording: "granted",
+      permission_detail: "",
+    }));
+    const installSpy = vi.spyOn(client, "installComputerUseDriver").mockResolvedValue({
+      ok: true,
+      status: {
+        enabled: true,
+        require_approval: true,
+        denied_apps: ["1Password"],
+        platform: "windows-x86_64",
+        driver_installed: true,
+        driver_source: "managed",
+        driver_path: "C:\\cua-driver.exe",
+        driver_version: "0.73.7",
+        pinned_release_version: "0.73.7",
+        pinned_asset: null,
+        pinned_sha256: null,
+        accessibility: "granted",
+        screen_recording: "granted",
+        permission_detail: "",
+      },
+    });
+
+    withTauri({});
+    render(<DesktopGeneralPage />);
+    const installBtn = await screen.findByRole("button", { name: "Install driver" });
+    fireEvent.click(installBtn);
+    await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+
+    const cuToggle = screen.getByRole("switch", { name: "Enable computer use" });
+    fireEvent.click(cuToggle);
+    await waitFor(() => expect(policySpy).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("Denied app name"), { target: { value: "Bitwarden" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add app" }));
+    await waitFor(() =>
+      expect(policySpy).toHaveBeenCalledWith({ denied_apps: ["1Password", "Bitwarden"] }),
+    );
+    vi.restoreAllMocks();
+  });
 });

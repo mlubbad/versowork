@@ -95,3 +95,11 @@ jobs:
           # Emit the updater manifest (latest.json) so the app's updater endpoint resolves.
           includeUpdaterJson: true
           args: ${{ matrix.os == 'ubuntu-latest' && '--bundles deb,appimage,updater' || '' }}
+
+      - name: Package and upload Browser Companion MV3 extensions (Chromium + Firefox)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/package_browser_extension.py
+          gh release upload "${{ github.ref_name }}" dist/extensions/*.zip --clobber

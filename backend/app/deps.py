@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ocd_core import auth, tenancy, workspace_access
+from starlette.requests import HTTPConnection
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -53,7 +54,7 @@ def require_workspace_role(minimum: str):
     return dependency
 
 
-async def scope_workspace(request: Request) -> AsyncIterator[None]:
+async def scope_workspace(request: HTTPConnection) -> AsyncIterator[None]:
     """Bind the request's workspace into a ContextVar for the duration of the call so the
     domain layer (projects/conversations) can scope rows without a workspace argument.
 

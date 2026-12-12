@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ThemePref } from "../state/theme";
 import { Icon } from "./Icon";
 import { CapabilitiesPage } from "./settings/CapabilitiesPage";
+import { ChromePage } from "./settings/ChromePage";
 import { ConnectorsPage } from "./settings/ConnectorsPage";
 import { DesktopGeneralPage } from "./settings/DesktopGeneralPage";
 import { DeveloperPage } from "./settings/DeveloperPage";
@@ -14,7 +15,6 @@ import { SkillsPage } from "./settings/SkillsPage";
 import {
   AccountPage,
   BillingPage,
-  ChromePage,
   ClaudeCodePage,
   CoworkPage,
   PrivacyPage,

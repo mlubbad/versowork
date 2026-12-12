@@ -773,3 +773,126 @@ export function restoreCheckpoint(
 ): Promise<{ ok: boolean; restored: number }> {
   return api.post(`/harness/workspaces/${workspaceId}/checkpoints/${turnId}/restore`, { what });
 }
+
+// ---- Companion Browser Extension Bridge (SKY-1151) ---- //
+
+export interface BrowserBridgeSession {
+  id: string;
+  client_name: string;
+  browser_family: string;
+  origin: string;
+  connected_sec: number;
+  idle_sec: number;
+  latency_ms: number | null;
+  active_tab: { id?: number; title?: string; url?: string } | null;
+}
+
+export interface BrowserBridgeStatus {
+  paired: boolean;
+  connected: boolean;
+  sessions: BrowserBridgeSession[];
+  paired_client: string | null;
+  paired_browser: string | null;
+  paired_at: number | null;
+  pairing_active: boolean;
+  pairing_expires_in_sec: number;
+  site_policy: "ask" | "allow" | "read_only";
+  allowed_sites: string[];
+  blocked_sites: string[];
+  inbox_count: number;
+  extension_dir: string;
+}
+
+export interface BrowserInboxItem {
+  id: string;
+  kind: string;
+  url: string;
+  title: string;
+  content: string;
+  selection: string;
+  created_at: number;
+}
+
+export function getBrowserBridgeStatus(): Promise<BrowserBridgeStatus> {
+  return api.get<BrowserBridgeStatus>("/browser-bridge/status");
+}
+
+export function initBrowserBridgePairing(): Promise<{
+  code: string;
+  formatted: string;
+  expires_in_sec: number;
+}> {
+  return api.post("/browser-bridge/pair/init");
+}
+
+export function revokeBrowserBridge(): Promise<{ ok: boolean; paired: boolean }> {
+  return api.post("/browser-bridge/revoke");
+}
+
+export function updateBrowserBridgePolicy(body: {
+  site_policy?: "ask" | "allow" | "read_only";
+  allowed_sites?: string[];
+  blocked_sites?: string[];
+}): Promise<BrowserBridgeStatus> {
+  return api.put<BrowserBridgeStatus>("/browser-bridge/policy", body);
+}
+
+export function listBrowserInbox(): Promise<{ items: BrowserInboxItem[] }> {
+  return api.get<{ items: BrowserInboxItem[] }>("/browser-bridge/inbox");
+}
+
+export function deleteBrowserInboxItem(itemId: string): Promise<{ ok: boolean }> {
+  return api.del<{ ok: boolean }>(`/browser-bridge/inbox/${encodeURIComponent(itemId)}`);
+}
+
+// ---- Cross-Platform Computer Use (SKY-1152: macOS & Windows) ---- //
+
+export interface ComputerUseStatus {
+  enabled: boolean;
+  require_approval: boolean;
+  denied_apps: string[];
+  platform: string;
+  driver_installed: boolean;
+  driver_source: string;
+  driver_path: string | null;
+  driver_version: string | null;
+  pinned_release_version: string;
+  pinned_asset: string | null;
+  pinned_sha256: string | null;
+  accessibility: string;
+  screen_recording: string;
+  permission_detail: string;
+}
+
+export function getComputerUseStatus(): Promise<ComputerUseStatus> {
+  return api.get<ComputerUseStatus>("/computer-use/status");
+}
+
+export function updateComputerUsePolicy(body: {
+  enabled?: boolean;
+  require_approval?: boolean;
+  denied_apps?: string[];
+}): Promise<ComputerUseStatus> {
+  return api.put<ComputerUseStatus>("/computer-use/policy", body);
+}
+
+export function installComputerUseDriver(): Promise<{
+  ok: boolean;
+  status: ComputerUseStatus;
+}> {
+  return api.post("/computer-use/install-driver");
+}
+
+export function requestComputerUsePermissions(): Promise<{
+  ok: boolean;
+  status: ComputerUseStatus;
+}> {
+  return api.post("/computer-use/request-permissions");
+}
+
+export function emergencyStopComputerUse(): Promise<{
+  ok: boolean;
+  status: ComputerUseStatus;
+}> {
+  return api.post("/computer-use/emergency-stop");
+}

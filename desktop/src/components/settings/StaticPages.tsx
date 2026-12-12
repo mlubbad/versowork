@@ -238,25 +238,4 @@ export function CoworkPage() {
   );
 }
 
-export function ChromePage() {
-  return (
-    <>
-      <PageNote>There is no browser extension for this build yet.</PageNote>
-      <Section title="Claude in Chrome">
-        <Row label="Site permissions" desc="Choose whether Claude in Chrome works on a site by default." locked>
-          <InlineSelect label="Site permissions" value="ask" disabled
-                        options={[{ value: "ask", label: "Default is to ask" }]} />
-        </Row>
-        <Row label="Allowed sites" locked>
-          <LockedButton>Add website</LockedButton>
-        </Row>
-        <Row label="Blocked sites" desc="Claude in Chrome cannot browse these sites." locked>
-          <span className="set-muted">No sites added yet</span>
-        </Row>
-      </Section>
-    </>
-  );
-}
-
-// DesktopGeneralPage moved to its own file — it grew a real backend (P1-9: live
-// hotkey/tray/login/update controls), so it no longer belongs with the inert pages.
+// ChromePage and DesktopGeneralPage moved to their own files as their real backends landed.

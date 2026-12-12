@@ -173,12 +173,29 @@ DEFAULT_SETTINGS = {"model": AGENT_MODEL,
                     "opik_mode": os.getenv("OPIK_MODE", "local"),
                     "opik_url": os.getenv("OPIK_URL_OVERRIDE", ""),
                     "opik_project": os.getenv("OPIK_PROJECT_NAME", "open-claude-desktop"),
-                    "opik_workspace": os.getenv("OPIK_WORKSPACE", "")}
+                    "opik_workspace": os.getenv("OPIK_WORKSPACE", ""),
+                    # Companion Browser Extension (SKY-1151): site-level action policy and
+                    # domain allow/block lists. The bridge auth token itself NEVER lives here
+                    # — it is stored in ocd_core.secrets (OS Keychain / Fernet fallback).
+                    "browser_site_policy": "ask",
+                    "browser_allowed_sites": [],
+                    "browser_blocked_sites": ["1password.com", "vault.bitwarden.com"],
+                    # Cross-Platform Computer Use (SKY-1152): background-first desktop control
+                    # on macOS (AXUIElement + ScreenCaptureKit) and Windows (UI Automation + HWND).
+                    "computer_use_enabled": False,
+                    "computer_use_require_approval": True,
+                    "computer_use_denied_apps": [
+                        "1Password",
+                        "Bitwarden",
+                        "Keychain Access",
+                        "Credential Manager",
+                    ]}
 # Hook execution bounds (harness P2a).
 HOOK_TIMEOUT_SEC = int(os.getenv("OCD_HOOK_TIMEOUT_SEC", "30"))
 HOOK_TIMEOUT_MAX_SEC = int(os.getenv("OCD_HOOK_TIMEOUT_MAX_SEC", "120"))
 HOOK_OUTPUT_MAX_CHARS = 8000
 OPIK_MODES = ("local", "cloud")
+BROWSER_SITE_POLICIES = ("ask", "allow", "read_only")
 THEME_CHOICES = ("system", "light", "dark", "glass", "glass-dark")
 SEARCH_PROVIDERS = ("ddg", "searxng")
 CODE_EXECUTION_MODES = ("auto", "docker", "local", "off")
