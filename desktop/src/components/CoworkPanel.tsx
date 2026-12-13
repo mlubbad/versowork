@@ -115,13 +115,15 @@ function CoworkHome({
   return (
     <div className="cw-home">
       <div className="cw-col">
-        <h1 className="cw-hero">
-          <span className="hero-mark" aria-hidden="true" />
-          Let’s tackle something together
-        </h1>
-        <p className="cw-sub">
-          Delegate a background task or recurring schedule to run autonomously in your workspace.
-        </p>
+        <header className="cw-header">
+          <div className="cw-title-row">
+            <span className="hero-mark cw-mark" aria-hidden="true" />
+            <h1 className="cw-hero">Let’s tackle something together</h1>
+          </div>
+          <p className="cw-sub">
+            Delegate a background task or recurring schedule to run autonomously in your workspace
+          </p>
+        </header>
 
         <div className="composer cw-composer">
           <textarea
@@ -236,6 +238,9 @@ function CoworkHome({
           </div>
           {tasks.length === 0 && !err && (
             <div className="cw-empty-card">
+              <span className="cw-empty-ic" aria-hidden="true">
+                <Icon name="bulb" size={15} />
+              </span>
               <span className="cw-empty-text">No background tasks running right now</span>
             </div>
           )}
@@ -243,9 +248,7 @@ function CoworkHome({
             const b = statusBadge(t.status);
             return (
               <button key={t.id} className="cw-row cw-row-btn" onClick={() => onOpen(t.id)}>
-                <span className={`cowork-status ${b.cls}`} title={b.label} aria-label={b.label}>
-                  ●
-                </span>
+                <span className={`cowork-status-dot ${b.cls}`} title={b.label} aria-label={b.label} />
                 <span className="cw-row-main">
                   <span className="cw-row-title" title={t.title}>{t.title}</span>
                   <span className="cw-row-meta">
@@ -301,6 +304,9 @@ function CoworkHome({
           )}
           {sched.items.length === 0 && !showSchedForm && !sched.err && (
             <div className="cw-empty-card">
+              <span className="cw-empty-ic" aria-hidden="true">
+                <Icon name="clock" size={15} />
+              </span>
               <span className="cw-empty-text">
                 No scheduled tasks yet. Automate a recurring goal on an interval or daily time
               </span>

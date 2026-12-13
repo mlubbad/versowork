@@ -76,8 +76,16 @@ export function Sidebar({
     return (
       <div
         key={c.id}
+        role={isRenaming ? undefined : "button"}
+        tabIndex={isRenaming ? undefined : 0}
         className={`conv-item ${c.id === currentId ? "active" : ""}`}
         onClick={() => !isRenaming && onOpen(c.id, pid)}
+        onKeyDown={(e) => {
+          if (!isRenaming && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onOpen(c.id, pid);
+          }
+        }}
       >
         {c.pinned && (
           <span className="conv-pin" aria-hidden="true">
@@ -142,6 +150,9 @@ export function Sidebar({
 
   return (
     <aside className="sidebar">
+      <div className="sidebar-chrome" data-tauri-drag-region>
+        <span className="sidebar-brand">VersoWork</span>
+      </div>
       <div className="side-tabs" role="tablist" aria-label="Surface">
         {(["chat", "code"] as const).map((v) => {
           // Cowork isn't a tab — it's a mode of the Home composer — so "Home" stays
@@ -232,7 +243,9 @@ export function Sidebar({
           <span className="side-foot-name">{userName || "Workspace"}</span>
           <span className="side-foot-sub">{modelLabel}</span>
         </span>
-        <span className="side-caret">⌄</span>
+        <span className="side-caret" aria-hidden="true">
+          <Icon name="chev-down" size={13} />
+        </span>
       </button>
     </aside>
   );

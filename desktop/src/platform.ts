@@ -76,6 +76,35 @@ export function isTauri(): boolean {
   return tauri() !== null;
 }
 
+// Stamp `data-macos="true"` on <html> when running inside the native macOS Tauri shell
+// (`titleBarStyle: "Overlay"` + `hiddenTitle: true`), and track `data-fullscreen="true"`
+// so the sidebar's traffic-light safe zone collapses cleanly in macOS fullscreen.
+export function initMacWindowChrome(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (!isTauri()) return;
+  const ua = typeof navigator !== "undefined" ? `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}` : "";
+  if (!/Mac/i.test(ua)) return;
+  const root = document.documentElement;
+  root.dataset.macos = "true";
+
+  const syncFullscreen = async () => {
+    try {
+      const win = (window as unknown as {
+        __TAURI__?: { window?: { getCurrentWindow?: () => { isFullscreen?: () => Promise<boolean> } } };
+      }).__TAURI__?.window?.getCurrentWindow?.();
+      const fs = win?.isFullscreen
+        ? await win.isFullscreen()
+        : window.innerWidth === window.screen.width && window.innerHeight === window.screen.height;
+      if (fs) root.dataset.fullscreen = "true";
+      else delete root.dataset.fullscreen;
+    } catch {
+      delete root.dataset.fullscreen;
+    }
+  };
+  void syncFullscreen();
+  window.addEventListener("resize", () => void syncFullscreen());
+}
+
 // Register an OS-global summon shortcut (desktop only). No-op in a browser, which
 // cannot claim global hotkeys. Returns true if it was registered.
 export async function registerSummonHotkey(accelerator: string, handler: () => void): Promise<boolean> {

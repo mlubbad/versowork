@@ -149,4 +149,21 @@ describe("styles.css app-shell scroll containment", () => {
     expect(css).toMatch(/@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
     expect(css).toMatch(/@media\s*\(prefers-contrast:\s*more\)/);
   });
+
+  it("unifies the 760px Cowork and Chat spine, 48px topbar/macOS header band, and 32px concentric controls (SKY-1159)", () => {
+    expect(rule(".topbar")).toMatch(/height:\s*48px/);
+    expect(rule(".topbar")).toMatch(/border-bottom:\s*1px solid/);
+    expect(rule(".cw-col")).toMatch(/width:\s*min\(760px,\s*100%\)/);
+    expect(rule(".hero-inner")).toMatch(/width:\s*min\(760px,\s*100%\)/);
+    expect(rule(".cw-composer")).toMatch(/width:\s*100%/);
+    expect(rule(".cw-hero")).toMatch(/text-align:\s*start/);
+    expect(rule(".cw-sub")).toMatch(/text-align:\s*start/);
+    expect(rule(".composer-mode")).toMatch(/height:\s*32px/);
+    expect(rule(".composer-pill")).toMatch(/height:\s*32px/);
+    expect(rule(".composer-send")).toMatch(/height:\s*32px/);
+    expect(rule(".side-row")).toMatch(/height:\s*36px/);
+    expect(rule(':root[data-macos="true"]:not([data-fullscreen="true"]) .sidebar-chrome')).toMatch(
+      /height:\s*48px/,
+    );
+  });
 });

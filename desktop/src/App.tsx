@@ -555,7 +555,7 @@ export default function App() {
       />
 
       <div className="app">
-        <header className="topbar">
+        <header className="topbar" data-tauri-drag-region>
           <div className="topbar-crumbs">
             {projectsScreen ? (
               <span className="crumb-title-static">Projects</span>
@@ -585,13 +585,20 @@ export default function App() {
                     onDelete={() => void remove(current.cid, current.pid)}
                   />
                 ) : (
-                  <span className="crumb-title-static">
-                    {state.messages.length > 0 ? convTitle || "Untitled" : ""}
+                  <span className={state.messages.length > 0 ? "crumb-title-static" : "crumb-muted"}>
+                    {state.messages.length > 0
+                      ? convTitle || "Untitled"
+                      : !proj.active
+                        ? view === "code"
+                          ? "Code"
+                          : "Home"
+                        : ""}
                   </span>
                 )}
               </>
             )}
           </div>
+          <div className="topbar-drag-spacer" data-tauri-drag-region />
           <div className="topbar-right">
             {view !== "cowork" && !projectsScreen && (
               <button
