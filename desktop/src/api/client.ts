@@ -28,10 +28,44 @@ export function isTauriShell(): boolean {
 // The per-launch local API token the shell injects into the webview (window
 // .__OCD_API_TOKEN__). Sent as X-OCD-Token so the loopback backend can tell the app
 // apart from a web page probing the port. Absent in dev → no header, no enforcement.
+// Also resolves lazily via Tauri IPC (`get_api_token`) so a Cmd+R reload or early
+// WKWebView navigation race never drops X-OCD-Token.
+const SHELL_BOOT_TS = Date.now();
+const COLD_BOOT_RETRY_WINDOW_MS = 30_000;
+let tokenHydratePromise: Promise<string | null> | null = null;
+
 function localApiToken(): string | null {
   if (typeof window === "undefined") return null;
   const t = (window as unknown as { __OCD_API_TOKEN__?: unknown }).__OCD_API_TOKEN__;
   return typeof t === "string" && t ? t : null;
+}
+
+async function resolveLocalApiToken(): Promise<string | null> {
+  const existing = localApiToken();
+  if (existing) return existing;
+  if (!isTauriShell() || typeof window === "undefined") return null;
+  const internals = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    }
+  ).__TAURI_INTERNALS__;
+  if (typeof internals?.invoke !== "function") return null;
+  if (!tokenHydratePromise) {
+    tokenHydratePromise = internals
+      .invoke("get_api_token")
+      .then((res) => {
+        if (typeof res === "string" && res) {
+          (window as unknown as { __OCD_API_TOKEN__?: string }).__OCD_API_TOKEN__ = res;
+          return res;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        tokenHydratePromise = null;
+      });
+  }
+  return tokenHydratePromise;
 }
 
 let token: string | null = null;
@@ -39,10 +73,10 @@ export function setToken(t: string | null): void {
   token = t;
 }
 
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
+function authHeaders(extra?: Record<string, string>, resolvedLocalToken?: string | null): Record<string, string> {
   const h: Record<string, string> = { ...(extra ?? {}) };
   if (token) h["Authorization"] = `Bearer ${token}`;
-  const lt = localApiToken();
+  const lt = resolvedLocalToken ?? localApiToken();
   if (lt) h["X-OCD-Token"] = lt;
   return h;
 }
@@ -66,23 +100,52 @@ async function request<T>(method: string, path: string, body?: unknown,
                           timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const localTok = await resolveLocalApiToken();
+  const canRetryColdBoot =
+    method === "GET" &&
+    isTauriShell() &&
+    import.meta.env?.MODE !== "test";
+  let attempt = 0;
   try {
-    const resp = await fetch(BASE + path, {
-      method,
-      headers: authHeaders(body !== undefined ? { "Content-Type": "application/json" } : undefined),
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
-    });
-    if (!resp.ok) {
-      let detail = resp.statusText;
+    // During Tauri cold boot, the PyInstaller onefile sidecar unpacks before binding
+    // 127.0.0.1:18410 (~2-13s). Transparently retry initial GET requests until the
+    // loopback socket opens so the sidebar never flashes "Couldn't load history".
+    for (;;) {
+      let resp: Response;
       try {
-        detail = (await resp.json())?.detail ?? detail;
-      } catch {
-        /* keep statusText */
+        resp = await fetch(BASE + path, {
+          method,
+          headers: authHeaders(
+            body !== undefined ? { "Content-Type": "application/json" } : undefined,
+            localTok,
+          ),
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: ctrl.signal,
+        });
+      } catch (netErr) {
+        if (
+          !ctrl.signal.aborted &&
+          canRetryColdBoot &&
+          Date.now() - SHELL_BOOT_TS < COLD_BOOT_RETRY_WINDOW_MS
+        ) {
+          attempt += 1;
+          const delay = Math.min(2000, 400 + attempt * 350);
+          await new Promise((r) => setTimeout(r, delay));
+          continue;
+        }
+        throw netErr;
       }
-      throw new ApiError(resp.status, detail);
+      if (!resp.ok) {
+        let detail = resp.statusText;
+        try {
+          detail = (await resp.json())?.detail ?? detail;
+        } catch {
+          /* keep statusText */
+        }
+        throw new ApiError(resp.status, detail);
+      }
+      return (await resp.json()) as T;
     }
-    return (await resp.json()) as T;
   } catch (e) {
     // Turn an abort (our own deadline) into a clear, typed error instead of a bare
     // DOMException the callers don't know how to render.

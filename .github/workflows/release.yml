@@ -82,6 +82,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Sign every macOS Mach-O sidecar + outer .app bundle (defaults to deep ad-hoc "-"
+          # with entitlements.plist when no paid Apple Developer ID secret is configured, and
+          # seamlessly upgrades to full Developer ID + Apple Notarization when set).
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           # Bake the loopback backend base into the bundle so the packaged webview
           # calls the sidecar on 127.0.0.1:8000 (a relative "/api" has no server to
           # hit — there's no dev proxy in a native shell). The runtime tauriApiBase()
@@ -95,6 +104,25 @@ jobs:
           # Emit the updater manifest (latest.json) so the app's updater endpoint resolves.
           includeUpdaterJson: true
           args: ${{ matrix.os == 'ubuntu-latest' && '--bundles deb,appimage,updater' || '' }}
+
+      - name: Verify macOS .app bundle seal and upload SHA-256 checksum
+        if: matrix.os == 'macos-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APP_PATH="desktop/src-tauri/target/release/bundle/macos/VersoWork.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          INFO_OUT="$(codesign -dv --verbose=4 "$APP_PATH" 2>&1)"
+          echo "$INFO_OUT"
+          if echo "$INFO_OUT" | grep -q "Info.plist=not bound"; then
+            echo "error: VersoWork.app Info.plist is not bound in code signature" >&2
+            exit 1
+          fi
+          (
+            cd desktop/src-tauri/target/release/bundle/dmg
+            shasum -a 256 *.dmg > SHA256SUMS-macos.txt
+            gh release upload "${{ github.ref_name }}" SHA256SUMS-macos.txt --clobber
+          )
 
       - name: Package and upload Browser Companion MV3 extensions (Chromium + Firefox)
         if: matrix.os == 'ubuntu-latest'

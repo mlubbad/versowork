@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VersoWork Browser Companion",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Connect live browser tabs to your local VersoWork desktop app to capture page context, extract tables, and run approved tab actions.",
   "icons": {
     "16": "icons/icon-16.png",

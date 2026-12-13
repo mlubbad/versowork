@@ -36,7 +36,11 @@
 ### Option 1: Download Prebuilt Desktop App
 Grab the latest native installer for **macOS (`.dmg`)**, **Windows (`.msi` / `.exe`)**, or **Linux (`.AppImage` / `.deb`)** from [**GitHub Releases**](https://github.com/mlubbad/versowork/releases).
 
-*(macOS unsigned community build note: if Gatekeeper prompts on first open, run `xattr -cr /Applications/VersoWork.app` once.)*
+**macOS (Apple Silicon M1–M5) One-Line Verified Install (bypasses Safari Gatekeeper quarantine):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/mlubbad/versowork/main/scripts/install-macos.sh | bash
+```
+*(Why? Because community builds are MIT open-source and ad-hoc signed rather than Apple-notarized, downloading `.dmg` directly in Safari attaches `com.apple.quarantine` and triggers macOS Gatekeeper's `"VersoWork.app is damaged"` prompt. If you downloaded the `.dmg` manually via Safari and dragged it to `/Applications`, run `xattr -cr /Applications/VersoWork.app` once.)*
 
 ### Option 2: Run from Source (60 Seconds)
 

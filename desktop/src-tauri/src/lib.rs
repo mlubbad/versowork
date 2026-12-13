@@ -62,6 +62,17 @@ fn set_close_to_tray(state: tauri::State<'_, ShellPrefs>, enabled: bool) {
     state.close_to_tray.store(enabled, Ordering::Relaxed);
 }
 
+// Reload-safe loopback API token accessor: survives Cmd+R reloads and avoids any race
+// between declarative WKWebView initial navigation and .setup() w.eval().
+#[tauri::command]
+fn get_api_token(state: tauri::State<'_, Backend>) -> Option<String> {
+    state
+        .cfg
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|c| c.token.clone()))
+}
+
 fn main_window(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -273,7 +284,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ShellPrefs::default())
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![set_close_to_tray])
+        .invoke_handler(tauri::generate_handler![set_close_to_tray, get_api_token])
+        .on_page_load(|webview, _payload| {
+            if let Ok(guard) = webview.app_handle().state::<Backend>().cfg.lock() {
+                if let Some(cfg) = &*guard {
+                    let js_tok = serde_json::to_string(&cfg.token).unwrap_or_else(|_| "\"\"".into());
+                    let _ = webview.eval(format!("window.__OCD_API_TOKEN__={js_tok};"));
+                }
+            }
+        })
         // Close-to-tray: closing the main window hides it (the tray keeps the app —
         // and any running Cowork/scheduled work — alive). Quit lives in the tray
         // menu, and app.exit() there bypasses this handler by design.
@@ -311,7 +330,7 @@ pub fn run() {
             // Hand the token to the webview before it can issue API calls. The frontend
             // reads window.__OCD_API_TOKEN__ (desktop/src/api/client.ts) on first use.
             if let Some(w) = main_window(&handle) {
-                let _ = w.eval(&format!("window.__OCD_API_TOKEN__={};", serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".into())));
+                let _ = w.eval(format!("window.__OCD_API_TOKEN__={};", serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".into())));
             }
 
             build_tray(&handle)?;
