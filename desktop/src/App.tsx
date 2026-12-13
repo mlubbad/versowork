@@ -31,7 +31,6 @@ import { ProjectPanel } from "./components/ProjectPanel";
 import { SettingsModal, type SettingsPage } from "./components/SettingsModal";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { Sidebar } from "./components/Sidebar";
-import { SteeringAdvisoryPanel } from "./components/SteeringAdvisoryPanel";
 import { UsageMeter } from "./components/UsageMeter";
 import type { WorkspaceMode } from "./components/WorkspaceBar";
 import { type ChatOptions, DEFAULT_CHAT_OPTIONS } from "./state/chatOptions";
@@ -207,36 +206,6 @@ export default function App() {
     if (state.workspaceDetached) setWorkspace(null);
   }, [state.workspaceDetached]);
 
-  // Ephemeral opt-in shadow steering advisory drawer (SKY-907): only available while
-  // the active session is busy, and automatically closes when idle or switching chats.
-  const [steeringOpen, setSteeringOpen] = useState(false);
-  useEffect(() => {
-    if (!busy) setSteeringOpen(false);
-  }, [busy]);
-  useEffect(() => {
-    setSteeringOpen(false);
-  }, [current?.cid]);
-
-  const activeSteeringGoal = useMemo(() => {
-    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
-      const m = state.messages[i];
-      if (m.role === "user") return m.text;
-    }
-    return "";
-  }, [state.messages]);
-
-  const observedPlanItems = useMemo(() => {
-    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
-      const m = state.messages[i];
-      // Never seed this turn's advisory with a completed previous turn's plan.
-      if (m.role === "user") break;
-      if (m.role === "assistant" && m.planItems && m.planItems.length > 0) {
-        return m.planItems;
-      }
-    }
-    return undefined;
-  }, [state.messages]);
-
   // Restore a workspace's files to their state before a given message (RewindMenu).
   // Takes the workspaceId the CALLER supplies (Message.tsx passes the message's own
   // stamped msg.workspaceId, not whatever happens to be attached right now) — so a
@@ -281,8 +250,8 @@ export default function App() {
     [currentCid],
   );
 
-  // Load the saved profile name + default model/effort once, and re-sync when the bundled
-  // sidecar announces readiness.
+  // Load the saved profile name + default model/effort once, for the greeting and the
+  // new-chat baseline.
   useEffect(() => {
     const loadSavedSettings = () => {
       settingsApi
@@ -869,13 +838,6 @@ export default function App() {
 
         {state.messages.length > 0 && (
           <footer className="footer">
-            {busy && steeringOpen && (
-              <SteeringAdvisoryPanel
-                activeGoal={activeSteeringGoal}
-                observedPlanItems={observedPlanItems}
-                onClose={() => setSteeringOpen(false)}
-              />
-            )}
             <Composer
               busy={busy}
               onSend={send}
@@ -891,7 +853,6 @@ export default function App() {
               modeToggle={{ mode: "chat", onMode: (m) => m === "cowork" && goView("cowork") }}
               workspace={workspaceControl}
               workspaceDetached={state.workspaceDetached}
-              steering={{ open: steeringOpen, onToggle: () => setSteeringOpen((o) => !o) }}
             />
             <p className="footer-note">AI can make mistakes — double-check important information.</p>
           </footer>
