@@ -38,11 +38,11 @@ fi
 echo "==> Resolving VersoWork (${TAG}) for macOS (${ASSET_ARCH}) from ${REPO}..."
 REL_JSON="$(curl -fsSL "$API_URL")"
 
-PARSED="$(python3 - "$ASSET_ARCH" <<'PY' <<<"$REL_JSON"
-import json, sys
+PARSED="$(REL_JSON="$REL_JSON" python3 - "$ASSET_ARCH" <<'PY'
+import json, os, sys
 
 arch = sys.argv[1]
-rel = json.load(sys.stdin)
+rel = json.loads(os.environ["REL_JSON"])
 tag = rel.get("tag_name", "")
 assets = rel.get("assets") or []
 dmg = None
