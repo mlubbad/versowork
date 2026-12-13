@@ -1729,7 +1729,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .set-row-label { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .set-row-desc { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
 .set-row-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.set-row.stacked .set-row-control { justify-content: stretch; }
+.set-row.stacked .set-row-control { flex-direction: column; align-items: stretch; width: 100%; }
 .set-row.locked .set-row-label, .set-row.locked .set-row-desc { opacity: 0.62; }
 .set-badge { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
   background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }

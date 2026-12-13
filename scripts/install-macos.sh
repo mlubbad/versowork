@@ -113,6 +113,8 @@ if pgrep -f "$DEST/Contents/MacOS/" >/dev/null 2>&1; then
   echo "==> Closing running VersoWork instance..."
   osascript -e 'tell application "VersoWork" to quit' 2>/dev/null || true
   sleep 1
+  pkill -TERM -f "$DEST/Contents/MacOS/" 2>/dev/null || true
+  sleep 1
 fi
 
 echo "==> Installing to ${DEST}..."
