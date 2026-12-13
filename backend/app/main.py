@@ -84,10 +84,35 @@ async def lifespan(_: FastAPI):
     from ocd_core import jobqueue
     if jobqueue.enabled():
         worker = asyncio.create_task(jobqueue.run_worker())
+
+    # Parent-process watchdog (desktop sidecar mode): PyInstaller `onefile` spawns a child
+    # uvicorn worker underneath its bootloader. If the Tauri shell exits or crashes without
+    # a clean teardown, exit cleanly so an orphaned worker never holds 127.0.0.1:18410 with
+    # a stale OCD_API_TOKEN across launches or upgrades.
+    parent_watchdog = None
+    raw_ppid = os.environ.get("OCD_PARENT_PID", "").strip()
+    if raw_ppid.isdigit() and int(raw_ppid) > 1 and hasattr(os, "kill") and os.name != "nt":
+        watched_ppid = int(raw_ppid)
+
+        async def _watch_parent() -> None:
+            import signal
+            while True:
+                await asyncio.sleep(4.0)
+                try:
+                    os.kill(watched_ppid, 0)
+                except ProcessLookupError:
+                    with contextlib.suppress(Exception):
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return
+                except PermissionError:
+                    # Process still exists under restricted privileges; keep running.
+                    continue
+
+        parent_watchdog = asyncio.create_task(_watch_parent())
     try:
         yield
     finally:
-        for bg in (ticker, worker):
+        for bg in (ticker, worker, parent_watchdog):
             if bg is not None:
                 bg.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

@@ -29,6 +29,7 @@ export function Sidebar({
   onTogglePin,
   onMove,
   onCustomize,
+  onRetryHistory,
   modelLabel,
   userName,
 }: {
@@ -50,6 +51,7 @@ export function Sidebar({
   onTogglePin: (cid: string, pid: string, pinned: boolean) => void;
   onMove: (cid: string, pid: string, dstProjectId: string) => void;
   onCustomize: () => void;
+  onRetryHistory?: () => void;
   modelLabel: string;
   userName?: string;
 }) {
@@ -195,7 +197,16 @@ export function Sidebar({
       </nav>
 
       <div className="side-recents">
-        {err && <div className="side-err" role="alert">{err}</div>}
+        {err && (
+          <div className="side-err-card" role="alert">
+            <span className="side-err-text">{err}</span>
+            {onRetryHistory && (
+              <button type="button" className="side-err-retry" onClick={onRetryHistory}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
         {pinned.length > 0 && (
           <>
@@ -212,7 +223,7 @@ export function Sidebar({
 
         <div className="side-label">Recents</div>
         {recents.map(renderRow)}
-        {list.length === 0 && <div className="conv-empty">No conversations yet</div>}
+        {list.length === 0 && !err && <div className="conv-empty">No conversations yet</div>}
       </div>
 
       <button className="side-foot" onClick={onCustomize} title="Settings">

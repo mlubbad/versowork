@@ -1,16 +1,28 @@
-// Settings -> Browser in Chrome (SKY-1151): LIVE control center for the VersoWork
-// Browser Companion extension (Chrome, Edge, Brave, Arc, Firefox MV3).
+// Settings -> VersoWork in Chrome (SKY-1151 / SKY-1158): LIVE control center for the
+// VersoWork Browser Companion extension (Chrome, Edge, Brave, Arc, Firefox MV3).
 
 import { useEffect, useState } from "react";
 
 import {
   type BrowserBridgeStatus,
+  formatApiError,
   getBrowserBridgeStatus,
   initBrowserBridgePairing,
   revokeBrowserBridge,
   updateBrowserBridgePolicy,
 } from "../../api/client";
+import { BACKEND_ONLINE_EVENT } from "../../state/useBackendHealth";
 import { InlineSelect, Row, Section } from "./controls";
+
+// Collapse personal OS home prefixes (`/Users/<name>/` or `/home/<name>/` or `C:\Users\<name>\`)
+// to `~/` in the rendered UI so screen shares and screenshots never expose local usernames,
+// while Copy path still copies the full underlying path for `chrome://extensions`.
+function formatDisplayPath(rawPath: string): string {
+  return rawPath
+    .replace(/^\/Users\/[^/]+\//, "~/")
+    .replace(/^\/home\/[^/]+\//, "~/")
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+\\/, "~\\");
+}
 
 const DEFAULT_STATUS: BrowserBridgeStatus = {
   paired: false,
@@ -34,6 +46,7 @@ export function ChromePage() {
   const [allowDraft, setAllowDraft] = useState("");
   const [blockDraft, setBlockDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const load = async () => {
@@ -42,12 +55,16 @@ export function ChromePage() {
       setStatus(next);
       setErr(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not load browser bridge status.");
+      setErr(formatApiError(e, "Could not load browser bridge status."));
     }
   };
 
   useEffect(() => {
     void load();
+    if (typeof window === "undefined") return;
+    const onOnline = () => void load();
+    window.addEventListener(BACKEND_ONLINE_EVENT, onOnline);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, onOnline);
   }, []);
 
   const onGenerateCode = async () => {
@@ -143,8 +160,15 @@ export function ChromePage() {
         typeof activeSession?.latency_ms === "number" ? ` · ${activeSession.latency_ms} ms` : ""
       })`
     : status.paired
-      ? "Paired — open your browser to reconnect automatically"
+      ? "Paired: open your browser to reconnect automatically"
       : "Not paired yet";
+
+  const onCopyPath = () => {
+    void navigator.clipboard?.writeText(status.extension_dir).then(() => {
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    });
+  };
 
   return (
     <>
@@ -159,11 +183,25 @@ export function ChromePage() {
           label="Connection status"
           desc={
             <>
-              {connSummary}. Unpacked extension folder: <code>{status.extension_dir}</code>
+              <span>{connSummary}</span>
+              <span className="set-path-row">
+                <span className="set-muted">Unpacked extension folder:</span>
+                <code className="set-path-pill" title="Local browser extension folder">
+                  {formatDisplayPath(status.extension_dir)}
+                </code>
+                <button
+                  type="button"
+                  className="set-path-copy"
+                  onClick={onCopyPath}
+                  aria-label="Copy unpacked extension folder path"
+                >
+                  {copiedPath ? "Copied" : "Copy path"}
+                </button>
+              </span>
             </>
           }
         >
-          <div className="set-btn-row">
+          <div className="set-btn-row" style={{ marginTop: 0 }}>
             <button className="set-btn primary" disabled={busy} onClick={() => void onGenerateCode()}>
               {pairCode ? "New pairing code" : "Generate pairing code"}
             </button>
@@ -211,7 +249,7 @@ export function ChromePage() {
           desc="Trusted domains where in-tab actions can run without an extra confirmation prompt."
           stacked
         >
-          <div className="set-btn-row" style={{ marginTop: 6 }}>
+          <div className="site-input-row">
             <input
               className="set-input"
               placeholder="e.g. github.com"
@@ -227,17 +265,18 @@ export function ChromePage() {
             </button>
           </div>
           {status.allowed_sites.length > 0 && (
-            <div className="filter-chips" style={{ marginTop: 8 }}>
+            <div className="site-chips">
               {status.allowed_sites.map((dom) => (
                 <button
                   key={dom}
                   type="button"
-                  className="filter-chip"
+                  className="site-chip"
                   title={`Remove ${dom}`}
                   aria-label={`Remove allowed site ${dom}`}
                   onClick={() => void onRemoveAllowed(dom)}
                 >
-                  {dom} ✕
+                  <span>{dom}</span>
+                  <span className="site-chip-x" aria-hidden="true">✕</span>
                 </button>
               ))}
             </div>
@@ -249,7 +288,7 @@ export function ChromePage() {
           desc="VersoWork Browser Companion cannot read or interact with these domains."
           stacked
         >
-          <div className="set-btn-row" style={{ marginTop: 6 }}>
+          <div className="site-input-row">
             <input
               className="set-input"
               placeholder="e.g. bank.example.com"
@@ -265,21 +304,22 @@ export function ChromePage() {
             </button>
           </div>
           {status.blocked_sites.length === 0 ? (
-            <span className="set-muted" style={{ marginTop: 6, display: "inline-block" }}>
-              No sites added yet
+            <span className="set-muted" style={{ marginTop: 4, display: "inline-block" }}>
+              No blocked sites configured
             </span>
           ) : (
-            <div className="filter-chips" style={{ marginTop: 8 }}>
+            <div className="site-chips">
               {status.blocked_sites.map((dom) => (
                 <button
                   key={dom}
                   type="button"
-                  className="filter-chip"
+                  className="site-chip"
                   title={`Unblock ${dom}`}
                   aria-label={`Remove blocked site ${dom}`}
                   onClick={() => void onRemoveBlocked(dom)}
                 >
-                  {dom} ✕
+                  <span>{dom}</span>
+                  <span className="site-chip-x" aria-hidden="true">✕</span>
                 </button>
               ))}
             </div>

@@ -52,6 +52,24 @@ describe("CoworkPanel home", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear active" }));
     expect(p.onClear).toHaveBeenCalled();
   });
+
+  it("consolidates Active and Scheduled connection errors into one alert with Retry and suppresses conflicting empty states", () => {
+    const onRetry = vi.fn();
+    const onSwitchToChat = vi.fn();
+    panel({
+      err: "Local workspace service is reconnecting. Try again in a moment.",
+      sched: { ...sched, err: "Local workspace service is reconnecting. Try again in a moment." },
+      onRetry,
+      onSwitchToChat,
+    });
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByText(/No background tasks/)).toBeNull();
+    expect(screen.queryByText(/No scheduled tasks/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(onSwitchToChat).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("CoworkPanel review", () => {

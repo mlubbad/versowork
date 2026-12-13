@@ -27,7 +27,7 @@ export function CapabilitiesPage() {
                   onChange={(v) => save({ memory_search: v })} />
         </Row>
         <Row label="Generate memory from chat history" badge="Legacy"
-             desc="Allow Claude to remember relevant context from your chats." locked>
+             desc="Allow VersoWork to remember relevant context from your chats." locked>
           <Toggle label="Generate memory from chat history" on={false} disabled />
         </Row>
         <Row label="View and manage memory"
@@ -42,7 +42,7 @@ export function CapabilitiesPage() {
                         options={[{ value: "needed", label: "Load tools when needed" }]} />
         </Row>
         <Row label="Connector search"
-             desc="Let Claude search the connector directory and surface ones relevant to your conversation." locked>
+             desc="Let VersoWork search the connector directory and surface ones relevant to your conversation." locked>
           <Toggle label="Connector search" on={false} disabled />
         </Row>
         <Row label="Switch models when a message is flagged"

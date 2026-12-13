@@ -40,6 +40,13 @@ fn kill_backend(app: &tauri::AppHandle) {
     let st = app.state::<Backend>();
     st.shutting_down.store(true, Ordering::SeqCst); // stop the auto-restart loop
     if let Some(child) = st.child.lock().ok().and_then(|mut g| g.take()) {
+        #[cfg(unix)]
+        {
+            let pid = child.pid();
+            let _ = std::process::Command::new("pkill")
+                .args(["-TERM", "-P", &pid.to_string()])
+                .status();
+        }
         let _ = child.kill();
     }
 }
@@ -143,6 +150,7 @@ fn do_spawn_backend(app: &tauri::AppHandle) {
             let mut c = c
                 .env("OCD_PORT", "18410")
                 .env("OCD_HOST", "127.0.0.1")
+                .env("OCD_PARENT_PID", std::process::id().to_string())
                 .env("OCD_API_TOKEN", token);
             if let Some(dir) = data_dir {
                 c = c.env("OCD_DATA_DIR", dir.to_string_lossy().to_string());

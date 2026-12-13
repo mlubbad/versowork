@@ -36,6 +36,8 @@ export function CoworkPanel({
   onCancel,
   onClear,
   onResolveApproval,
+  onRetry,
+  onSwitchToChat,
 }: {
   tasks: CoworkTask[];
   selected: CoworkDetail | null;
@@ -48,6 +50,8 @@ export function CoworkPanel({
   onCancel: (id: string) => void;
   onClear: () => void;
   onResolveApproval: (turnId: string, toolCallId: string, decision: "approve" | "decline") => void;
+  onRetry?: () => void;
+  onSwitchToChat?: () => void;
 }) {
   if (selected) {
     return <ReviewView detail={selected} onBack={onBack} onCancel={onCancel} onResolveApproval={onResolveApproval} />;
@@ -62,6 +66,8 @@ export function CoworkPanel({
       onOpen={onOpen}
       onCancel={onCancel}
       onClear={onClear}
+      onRetry={onRetry}
+      onSwitchToChat={onSwitchToChat}
     />
   );
 }
@@ -75,6 +81,8 @@ function CoworkHome({
   onOpen,
   onCancel,
   onClear,
+  onRetry,
+  onSwitchToChat,
 }: {
   tasks: CoworkTask[];
   err: string | null;
@@ -84,6 +92,8 @@ function CoworkHome({
   onOpen: (id: string) => void;
   onCancel: (id: string) => void;
   onClear: () => void;
+  onRetry?: () => void;
+  onSwitchToChat?: () => void;
 }) {
   const [goal, setGoal] = useState("");
   const [approval, setApproval] = useState<"skip" | "manual">("manual");
@@ -94,6 +104,7 @@ function CoworkHome({
   const [showAll, setShowAll] = useState(false);
 
   const visible = showAll ? tasks : tasks.slice(0, 5);
+  const combinedErr = err || sched.err;
 
   function delegate() {
     if (!goal.trim()) return;
@@ -109,11 +120,12 @@ function CoworkHome({
           Let’s tackle something together
         </h1>
         <p className="cw-sub">
-          Give VersoWork a task (or a few) to run autonomously in the background.
+          Delegate a background task or recurring schedule to run autonomously in your workspace.
         </p>
 
         <div className="composer cw-composer">
           <textarea
+            aria-label="Task goal"
             placeholder="What should we work on?"
             value={goal}
             rows={2}
@@ -126,15 +138,37 @@ function CoworkHome({
             }}
           />
           <div className="composer-row">
-            <span className="composer-pill" title="This task runs inside this project">
+            {onSwitchToChat && (
+              <div className="composer-mode" role="tablist" aria-label="Workspace mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  className="composer-mode-btn"
+                  onClick={onSwitchToChat}
+                >
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="composer-mode-btn active"
+                >
+                  Cowork
+                </button>
+              </div>
+            )}
+            <span className="composer-pill cw-proj-pill" title="Project scope for this task">
               <Icon name="folder" size={13} /> {projectName}
             </span>
             <div className="cw-appr-anchor">
               <button
+                type="button"
                 className="composer-pill"
                 aria-haspopup="menu"
                 aria-expanded={apprOpen}
-                title="Approvals for this task"
+                title={apprOpen ? undefined : "Approvals for this task"}
                 onClick={() => setApprOpen((v) => !v)}
               >
                 <Icon name="shield" size={13} /> {APPROVALS.find((a) => a.value === approval)?.label}
@@ -145,6 +179,7 @@ function CoworkHome({
                   {APPROVALS.map((a) => (
                     <button
                       key={a.value}
+                      type="button"
                       role="menuitemradio"
                       aria-checked={approval === a.value}
                       onClick={() => { setApproval(a.value); setApprOpen(false); }}
@@ -160,21 +195,50 @@ function CoworkHome({
               )}
             </div>
             <span className="composer-spacer" />
-            <button className="composer-send" title="Delegate" aria-label="Delegate" disabled={!goal.trim()} onClick={delegate}>
+            <button
+              type="button"
+              className="composer-send"
+              title="Delegate task"
+              aria-label="Delegate"
+              disabled={!goal.trim()}
+              onClick={delegate}
+            >
               <Icon name="arrow-up" size={17} />
             </button>
           </div>
         </div>
-        {err && <div className="settings-err">{err}</div>}
+
+        {combinedErr && (
+          <div className="cw-alert" role="alert">
+            <span className="cw-alert-icon" aria-hidden="true">
+              <Icon name="retry" size={14} />
+            </span>
+            <span className="cw-alert-text">{combinedErr}</span>
+            {onRetry && (
+              <button type="button" className="cw-alert-retry" onClick={onRetry}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
         <section className="cw-section">
           <div className="cw-section-row">
-            <h3 className="cw-section-head">Active</h3>
+            <div className="cw-section-title-group">
+              <h3 className="cw-section-head">Active tasks</h3>
+              {tasks.length > 0 && <span className="cw-count-badge">{tasks.length}</span>}
+            </div>
             {tasks.some((t) => t.status !== "running") && (
-              <button className="cw-add" onClick={onClear}>Clear active</button>
+              <button type="button" className="cw-btn-ghost" onClick={onClear}>
+                Clear active
+              </button>
             )}
           </div>
-          {tasks.length === 0 && <div className="cw-empty">No background tasks yet.</div>}
+          {tasks.length === 0 && !err && (
+            <div className="cw-empty-card">
+              <span className="cw-empty-text">No background tasks running right now</span>
+            </div>
+          )}
           {visible.map((t) => {
             const b = statusBadge(t.status);
             return (
@@ -205,7 +269,7 @@ function CoworkHome({
             );
           })}
           {tasks.length > 5 && (
-            <button className="cw-showmore" onClick={() => setShowAll((v) => !v)}>
+            <button type="button" className="cw-showmore" onClick={() => setShowAll((v) => !v)}>
               {showAll ? "Show less" : `Show more (${tasks.length - 5})`}
             </button>
           )}
@@ -213,9 +277,18 @@ function CoworkHome({
 
         <section className="cw-section">
           <div className="cw-section-row">
-            <h3 className="cw-section-head">Scheduled</h3>
-            <button className="cw-add" onClick={() => setShowSchedForm((v) => !v)}>
-              {showSchedForm ? "Cancel" : "＋ New schedule"}
+            <div className="cw-section-title-group">
+              <h3 className="cw-section-head">Scheduled automations</h3>
+              {sched.items.length > 0 && <span className="cw-count-badge">{sched.items.length}</span>}
+            </div>
+            <button type="button" className="cw-btn-add" onClick={() => setShowSchedForm((v) => !v)}>
+              {showSchedForm ? (
+                "Cancel"
+              ) : (
+                <>
+                  <Icon name="plus" size={13} /> New schedule
+                </>
+              )}
             </button>
           </div>
           {showSchedForm && (
@@ -226,9 +299,12 @@ function CoworkHome({
               }}
             />
           )}
-          {sched.err && <div className="settings-err">{sched.err}</div>}
-          {sched.items.length === 0 && !showSchedForm && (
-            <div className="cw-empty">No scheduled tasks — automate a recurring goal.</div>
+          {sched.items.length === 0 && !showSchedForm && !sched.err && (
+            <div className="cw-empty-card">
+              <span className="cw-empty-text">
+                No scheduled tasks yet. Automate a recurring goal on an interval or daily time
+              </span>
+            </div>
           )}
           {sched.items.map((s) => (
             <div key={s.id} className={`cw-row ${s.enabled ? "" : "off"}`}>
@@ -246,6 +322,7 @@ function CoworkHome({
                 onChange={() => sched.toggle(s.id, !s.enabled)}
               />
               <button
+                type="button"
                 className="cw-cancel"
                 title="Delete schedule"
                 aria-label={`Delete schedule: ${s.title}`}
@@ -347,7 +424,7 @@ function ReviewView({
               Cancel
             </button>
           )}
-          {detail.error && <span className="cowork-err"> — {detail.error}</span>}
+          {detail.error && <span className="cowork-err">: {detail.error}</span>}
         </div>
         <div className="transcript cowork-scroll">
           {state.messages.map((m, i) =>
@@ -361,7 +438,7 @@ function ReviewView({
           {pending && detail.turn_id && detail.status === "running" && (
             <div className="cw-approval" role="alertdialog" aria-label="Approval required">
               <div className="cw-approval-body">
-                <strong>Approval needed</strong> — {pending.name}
+                <strong>Approval needed:</strong> {pending.name}
                 {pending.input && <code className="cw-approval-input">{pending.input}</code>}
               </div>
               <div className="cw-approval-actions">

@@ -14,11 +14,13 @@ import {
   ApiError,
   type ConversationSummary,
   conversations as convApi,
+  formatApiError,
   GENERAL_PROJECT,
   type StoredMsg,
 } from "../api/client";
 import { firstUserText, fromBackend, isFirstExchange, toBackend } from "./persist";
 import * as sessions from "./turnSessions";
+import { BACKEND_ONLINE_EVENT } from "./useBackendHealth";
 import { type TurnConfig, useTranscript } from "./useTranscript";
 
 export function useConversations(config: TurnConfig, incognito = false) {
@@ -62,13 +64,21 @@ export function useConversations(config: TurnConfig, incognito = false) {
       setList(await convApi.listAll());
       setHistErr(null);
     } catch (e) {
-      /* backend offline — keep the last list, but say so */
-      setHistErr(`Couldn't load history: ${e instanceof Error ? e.message : String(e)}`);
+      /* backend offline — keep the last list, but say so with human-clear text */
+      setHistErr(`Couldn't load history: ${formatApiError(e)}`);
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // Auto-recover sidebar history whenever the bundled sidecar finishes booting or recovers.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => void refresh();
+    window.addEventListener(BACKEND_ONLINE_EVENT, onOnline);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, onOnline);
   }, [refresh]);
 
   // Save + auto-title whenever ANY session's turn finishes — including one detached
@@ -274,6 +284,7 @@ export function useConversations(config: TurnConfig, incognito = false) {
     answerQuestion,
     list,
     histErr,
+    refreshHistory: refresh,
     current,
     openConversation,
     newChat,

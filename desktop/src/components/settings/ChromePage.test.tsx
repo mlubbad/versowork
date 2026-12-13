@@ -57,4 +57,16 @@ describe("ChromePage (SKY-1151)", () => {
       }),
     );
   });
+
+  it("masks personal home username in the unpacked extension path with ~/", async () => {
+    vi.spyOn(client, "getBrowserBridgeStatus").mockResolvedValue({
+      ...baseStatus,
+      extension_dir: "/Users/alice/Library/Application Support/dev.versowork.app/browser-extension",
+    });
+    render(<ChromePage />);
+    expect(
+      await screen.findByText("~/Library/Application Support/dev.versowork.app/browser-extension"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\/Users\/alice\//)).toBeNull();
+  });
 });

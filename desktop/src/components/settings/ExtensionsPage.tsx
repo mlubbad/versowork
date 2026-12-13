@@ -18,14 +18,14 @@ export function ExtensionsPage({ c }: { c: ConnectorControls }) {
       {c.err && <div className="settings-err">{c.err}</div>}
       <div className="set-page-intro">
         <p className="settings-hint">
-          Allow Claude to directly interact with apps, data, and tools on your computer.
+          Allow VersoWork to directly interact with apps, data, and tools on your computer.
         </p>
         <LockedButton>Browse extensions</LockedButton>
       </div>
 
       <Section title="Installed on your computer">
         {local.length === 0 && (
-          <p className="settings-hint">Nothing installed yet — drop a .mcpb/.dxt bundle below, or add a local command under Connectors.</p>
+          <p className="settings-hint">Nothing installed yet: drop a .mcpb/.dxt bundle below, or add a local command under Connectors.</p>
         )}
         {local.map((s) => (
           <Row
@@ -75,7 +75,7 @@ export function ExtensionsPage({ c }: { c: ConnectorControls }) {
               <Toggle label="Enable auto-updates for extensions" on={false} disabled />
             </Row>
             <Row label="Use built-in Node.js for MCP"
-                 desc="If enabled, Claude will never use the system Node.js for extension MCP servers." locked>
+                 desc="If enabled, VersoWork will never use the system Node.js for extension MCP servers." locked>
               <Toggle label="Use built-in Node.js for MCP" on={false} disabled />
             </Row>
           </Section>

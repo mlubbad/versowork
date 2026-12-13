@@ -53,11 +53,11 @@ export function PrivacyPage() {
       </PageNote>
       <Section title="Preferences">
         <Row label="Location metadata"
-             desc="Allow Claude to use coarse location metadata (city/region) to improve product experiences." locked>
+             desc="Allow VersoWork to use coarse location metadata (city/region) to improve product experiences." locked>
           <Toggle label="Location metadata" on={false} disabled />
         </Row>
         <Row label="Help improve our AI models"
-             desc="Nothing is collected in this build — no telemetry, no training on your chats." locked>
+             desc="Nothing is collected in this build: no telemetry, no training on your chats." locked>
           <Toggle label="Help improve our AI models" on={false} disabled />
         </Row>
       </Section>
@@ -121,7 +121,7 @@ export function UsagePage() {
         </Row>
       </Section>
       <Section title="Usage credits">
-        <Row label="Turn on usage credits to keep using Claude if you hit a limit" locked>
+        <Row label="Turn on usage credits to keep using VersoWork if you hit a limit" locked>
           <Toggle label="Usage credits" on={false} disabled />
         </Row>
         <Row label="Buy usage credits" locked>
@@ -136,12 +136,12 @@ export function ClaudeCodePage() {
   return (
     <>
       <PageNote>
-        The Code surface in this build is a basic workspace; these session, browser, and
+        The Code surface in this build is a local workspace; these session, worktree, and
         pull-request controls arrive as it grows.
       </PageNote>
       <Section title="General">
         <Row label="Classify session states"
-             desc="Allow Claude to automatically classify sessions as blocked, ready for review, or done." locked>
+             desc="Allow VersoWork to automatically classify sessions as blocked, ready for review, or done." locked>
           <Toggle label="Classify session states" on={false} disabled />
         </Row>
         <Row label="Switch models when a message is flagged"
@@ -151,8 +151,8 @@ export function ClaudeCodePage() {
       </Section>
       <Section title="Code appearance">
         <Row label="Light / dark code themes" locked>
-          <InlineSelect label="Code themes" value="claude" disabled
-                        options={[{ value: "claude", label: "Claude Light · Claude Dark" }]} />
+          <InlineSelect label="Code themes" value="editorial" disabled
+                        options={[{ value: "editorial", label: "Editorial Light · Editorial Dark" }]} />
         </Row>
         <Row label="Code font" desc="Set a custom monospace font for code and terminal." locked>
           <input className="set-input" placeholder="e.g. JetBrains Mono" disabled aria-label="Code font" />
@@ -177,21 +177,21 @@ export function ClaudeCodePage() {
       </Section>
       <Section title="Local sessions">
         <Row label="Allow bypass permissions mode"
-             desc="Bypass all permission checks and let Claude work uninterrupted. Risky — can result in data loss." locked>
+             desc="Bypass all permission checks and let VersoWork work uninterrupted. Risky: can result in data loss." locked>
           <Toggle label="Allow bypass permissions mode" on={false} disabled />
         </Row>
         <Row label="Dynamic workflows"
-             desc="Let Claude run multiple agents in parallel for complex tasks." locked>
+             desc="Let VersoWork run multiple agents in parallel for complex tasks." locked>
           <Toggle label="Dynamic workflows" on={false} disabled />
         </Row>
         <Row label="Worktree location" desc="Where to store git worktrees for isolated coding sessions." locked>
           <InlineSelect label="Worktree location" value="in" disabled
-                        options={[{ value: "in", label: "Inside project (.claude/…)" }]} />
+                        options={[{ value: "in", label: "Inside project (.versowork/…)" }]} />
         </Row>
       </Section>
       <Section title="Pull requests">
         <Row label="Branch prefix" desc="Prefix added to branch names." locked>
-          <input className="set-input" defaultValue="claude" disabled aria-label="Branch prefix" />
+          <input className="set-input" defaultValue="verso" disabled aria-label="Branch prefix" />
         </Row>
         <Row label="Create pull requests automatically" locked>
           <Toggle label="Create pull requests automatically" on={false} disabled />
@@ -202,7 +202,7 @@ export function ClaudeCodePage() {
         </Row>
       </Section>
       <Section title="Authorization tokens">
-        <Row label="Tokens created when you sign in to Claude Code" locked>
+        <Row label="Tokens created when you sign in to VersoWork Code" locked>
           <span className="set-muted">None</span>
         </Row>
       </Section>
@@ -219,18 +219,18 @@ export function CoworkPage() {
       </PageNote>
       <Section title="Cowork">
         <Row label="Dispatch" badge="Beta"
-             desc="Let Claude work on tasks from your phone using this computer." locked>
+             desc="Let VersoWork work on tasks from your phone using this computer." locked>
           <Toggle label="Dispatch" on={false} disabled />
         </Row>
         <Row label="Cowork files" desc="Where artifacts and scheduled tasks are stored." locked>
           <LockedButton>Change</LockedButton>
         </Row>
         <Row label="Trusted Cowork folders"
-             desc="When you attach one of these folders to a Cowork task, Claude won't ask you to confirm." locked>
+             desc="When you attach one of these folders to a Cowork task, VersoWork won't ask you to confirm." locked>
           <LockedButton>Manage</LockedButton>
         </Row>
         <Row label="Global instructions"
-             desc="Instructions that apply to all Cowork sessions live in General → Instructions for Claude." locked>
+             desc="Instructions that apply to all Cowork sessions live in General → Custom instructions." locked>
           <LockedButton>Edit</LockedButton>
         </Row>
       </Section>

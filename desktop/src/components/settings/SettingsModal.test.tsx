@@ -99,8 +99,11 @@ describe("SettingsModal shell", () => {
     expect(logout).toHaveAttribute("title", expect.stringContaining("Not available"));
   });
 
-  it("Browser in Chrome page renders live pairing and site-permission controls", () => {
+  it("VersoWork in Chrome page renders live pairing and site-permission controls without legacy Claude branding", () => {
     renderShell("chrome");
+    expect(screen.getAllByText("VersoWork in Chrome").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("Claude in Chrome")).toBeNull();
+    expect(screen.getByText("VersoWork Code")).toBeInTheDocument();
     expect(screen.getByLabelText("Site permissions")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Generate pairing code" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Add website" })).toBeEnabled();

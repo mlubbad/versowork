@@ -31,6 +31,7 @@ import { ProjectPanel } from "./components/ProjectPanel";
 import { SettingsModal, type SettingsPage } from "./components/SettingsModal";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { Sidebar } from "./components/Sidebar";
+import { SteeringAdvisoryPanel } from "./components/SteeringAdvisoryPanel";
 import { UsageMeter } from "./components/UsageMeter";
 import type { WorkspaceMode } from "./components/WorkspaceBar";
 import { type ChatOptions, DEFAULT_CHAT_OPTIONS } from "./state/chatOptions";
@@ -43,6 +44,7 @@ import { findArtifact, listArtifacts } from "./state/transcript";
 import { useCode } from "./state/useCode";
 import { useCowork } from "./state/useCowork";
 import { useConnectors } from "./state/useConnectors";
+import { BACKEND_ONLINE_EVENT } from "./state/useBackendHealth";
 import { useBranchFamily } from "./state/useBranchFamily";
 import { useConversations } from "./state/useConversations";
 import { useKeyboard } from "./state/useKeyboard";
@@ -186,6 +188,7 @@ export default function App() {
     closeArtifact,
     list,
     histErr,
+    refreshHistory,
     current,
     openConversation,
     newChat,
@@ -203,6 +206,36 @@ export default function App() {
   useEffect(() => {
     if (state.workspaceDetached) setWorkspace(null);
   }, [state.workspaceDetached]);
+
+  // Ephemeral opt-in shadow steering advisory drawer (SKY-907): only available while
+  // the active session is busy, and automatically closes when idle or switching chats.
+  const [steeringOpen, setSteeringOpen] = useState(false);
+  useEffect(() => {
+    if (!busy) setSteeringOpen(false);
+  }, [busy]);
+  useEffect(() => {
+    setSteeringOpen(false);
+  }, [current?.cid]);
+
+  const activeSteeringGoal = useMemo(() => {
+    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+      const m = state.messages[i];
+      if (m.role === "user") return m.text;
+    }
+    return "";
+  }, [state.messages]);
+
+  const observedPlanItems = useMemo(() => {
+    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+      const m = state.messages[i];
+      // Never seed this turn's advisory with a completed previous turn's plan.
+      if (m.role === "user") break;
+      if (m.role === "assistant" && m.planItems && m.planItems.length > 0) {
+        return m.planItems;
+      }
+    }
+    return undefined;
+  }, [state.messages]);
 
   // Restore a workspace's files to their state before a given message (RewindMenu).
   // Takes the workspaceId the CALLER supplies (Message.tsx passes the message's own
@@ -248,24 +281,29 @@ export default function App() {
     [currentCid],
   );
 
-  // Load the saved profile name + default model/effort once, for the greeting and the
-  // new-chat baseline.
+  // Load the saved profile name + default model/effort once, and re-sync when the bundled
+  // sidecar announces readiness.
   useEffect(() => {
-    settingsApi
-      .get()
-      .then((s) => {
-        setProfileName(s.profile?.call_me || s.profile?.name || "");
-        setApprovalMode(s.permission_mode ?? "ask");
-        const seeded = (d: ChatOptions): ChatOptions => ({
-          ...d,
-          provider: s.provider ?? d.provider,
-          model: s.model ?? d.model,
-          effort: s.effort ?? d.effort,
-        });
-        setDefaults(seeded);
-        setActive(seeded); // no conversation open yet at mount → the composer shows these
-      })
-      .catch(() => {});
+    const loadSavedSettings = () => {
+      settingsApi
+        .get()
+        .then((s) => {
+          setProfileName(s.profile?.call_me || s.profile?.name || "");
+          setApprovalMode(s.permission_mode ?? "ask");
+          const seeded = (d: ChatOptions): ChatOptions => ({
+            ...d,
+            provider: s.provider ?? d.provider,
+            model: s.model ?? d.model,
+            effort: s.effort ?? d.effort,
+          });
+          setDefaults(seeded);
+          setActive(seeded);
+        })
+        .catch(() => {});
+    };
+    loadSavedSettings();
+    window.addEventListener(BACKEND_ONLINE_EVENT, loadSavedSettings);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, loadSavedSettings);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -532,6 +570,10 @@ export default function App() {
         list={list}
         currentId={current?.cid ?? null}
         err={histErr ?? proj.err}
+        onRetryHistory={() => {
+          void refreshHistory();
+          void proj.refresh();
+        }}
         onNew={goNewChat}
         onOpen={openFromRecents}
         onDelete={remove}
@@ -548,9 +590,17 @@ export default function App() {
           <div className="topbar-crumbs">
             {projectsScreen ? (
               <span className="crumb-title-static">Projects</span>
+            ) : view === "cowork" ? (
+              <>
+                <button className="crumb-proj" title="Return to Chat" onClick={() => goView("chat")}>
+                  Home
+                </button>
+                <span className="crumb-sep" aria-hidden="true">/</span>
+                <span className="crumb-title-static">Cowork</span>
+              </>
             ) : (
               <>
-                {proj.active && view !== "cowork" && (
+                {proj.active && (
                   <>
                     <button className="crumb-proj" title="Open project" onClick={() => proj.active && openProject(proj.active)}>
                       {activeProjectName}
@@ -558,7 +608,7 @@ export default function App() {
                     <span className="crumb-sep" aria-hidden="true">/</span>
                   </>
                 )}
-                {view !== "cowork" && current && state.messages.length > 0 ? (
+                {current && state.messages.length > 0 ? (
                   <ChatMenu
                     title={convTitle || "Untitled"}
                     onRename={(t) => void rename(current.cid, current.pid, t)}
@@ -567,7 +617,7 @@ export default function App() {
                   />
                 ) : (
                   <span className="crumb-title-static">
-                    {view === "cowork" ? "Cowork" : state.messages.length > 0 ? convTitle || "Untitled" : ""}
+                    {state.messages.length > 0 ? convTitle || "Untitled" : ""}
                   </span>
                 )}
               </>
@@ -689,6 +739,11 @@ export default function App() {
             onCancel={cowork.cancel}
             onClear={cowork.clear}
             onResolveApproval={cowork.resolveApproval}
+            onRetry={() => {
+              void cowork.refresh();
+              void sched.refresh();
+            }}
+            onSwitchToChat={() => goView("chat")}
           />
         ) : (
         <div className={`workarea ${view === "code" && state.messages.length > 0 ? "with-code" : ""}`}>
@@ -814,6 +869,13 @@ export default function App() {
 
         {state.messages.length > 0 && (
           <footer className="footer">
+            {busy && steeringOpen && (
+              <SteeringAdvisoryPanel
+                activeGoal={activeSteeringGoal}
+                observedPlanItems={observedPlanItems}
+                onClose={() => setSteeringOpen(false)}
+              />
+            )}
             <Composer
               busy={busy}
               onSend={send}
@@ -829,6 +891,7 @@ export default function App() {
               modeToggle={{ mode: "chat", onMode: (m) => m === "cowork" && goView("cowork") }}
               workspace={workspaceControl}
               workspaceDetached={state.workspaceDetached}
+              steering={{ open: steeringOpen, onToggle: () => setSteeringOpen((o) => !o) }}
             />
             <p className="footer-note">AI can make mistakes — double-check important information.</p>
           </footer>

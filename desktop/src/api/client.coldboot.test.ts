@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "./client";
+import { api, formatApiError, isNetworkLoadError } from "./client";
 
 describe("Tauri shell reload-safe API token hydration", () => {
   afterEach(() => {
@@ -30,5 +30,13 @@ describe("Tauri shell reload-safe API token hydration", () => {
     expect((window as unknown as { __OCD_API_TOKEN__?: string }).__OCD_API_TOKEN__).toBe(
       "ipc_hydrated_token_64hex",
     );
+  });
+
+  it("translates WebKit TypeError: Load failed into human-clear reconnection copy", () => {
+    const err = new TypeError("Load failed");
+    expect(isNetworkLoadError(err)).toBe(true);
+    const formatted = formatApiError(err);
+    expect(formatted).not.toContain("TypeError");
+    expect(formatted).toContain("reconnecting");
   });
 });

@@ -3,7 +3,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { type AddScheduleBody, type Schedule, schedules as api } from "../api/client";
+import { type AddScheduleBody, formatApiError, type Schedule, schedules as api } from "../api/client";
+import { BACKEND_ONLINE_EVENT } from "./useBackendHealth";
 
 export interface ScheduleDefaults {
   model: string;
@@ -21,12 +22,19 @@ export function useSchedules(defaults: ScheduleDefaults, active: boolean) {
       setItems(await api.list());
       setErr(null);
     } catch (e) {
-      setErr(String(e));
+      setErr(formatApiError(e));
     }
   }, []);
 
   useEffect(() => {
     if (active) void refresh();
+  }, [active, refresh]);
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+    const onOnline = () => void refresh();
+    window.addEventListener(BACKEND_ONLINE_EVENT, onOnline);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, onOnline);
   }, [active, refresh]);
 
   const add = useCallback(
@@ -42,7 +50,7 @@ export function useSchedules(defaults: ScheduleDefaults, active: boolean) {
         });
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [defaults, refresh],
@@ -54,7 +62,7 @@ export function useSchedules(defaults: ScheduleDefaults, active: boolean) {
         await api.remove(id);
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [refresh],
@@ -66,7 +74,7 @@ export function useSchedules(defaults: ScheduleDefaults, active: boolean) {
         await api.setEnabled(id, enabled);
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [refresh],

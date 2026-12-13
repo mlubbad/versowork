@@ -3,8 +3,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { cowork as coworkApi, type CoworkDetail, type CoworkTask, replyPermission } from "../api/client";
+import {
+  cowork as coworkApi,
+  type CoworkDetail,
+  type CoworkTask,
+  formatApiError,
+  replyPermission,
+} from "../api/client";
 import { hasRunning } from "./coworkView";
+import { BACKEND_ONLINE_EVENT } from "./useBackendHealth";
 
 export interface CoworkConfig {
   model: string;
@@ -28,12 +35,19 @@ export function useCowork(config: CoworkConfig, active: boolean) {
       }
       setErr(null);
     } catch (e) {
-      setErr(String(e));
+      setErr(formatApiError(e));
     }
   }, []);
 
   useEffect(() => {
     if (active) void refresh();
+  }, [active, refresh]);
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+    const onOnline = () => void refresh();
+    window.addEventListener(BACKEND_ONLINE_EVENT, onOnline);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, onOnline);
   }, [active, refresh]);
 
   // Poll while the tab is open and any task is still running.
@@ -61,7 +75,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
         selectedId.current = t.id;
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [config, refresh],
@@ -73,7 +87,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
       await coworkApi.clear();
       await refresh();
     } catch (e) {
-      setErr(String(e));
+      setErr(formatApiError(e));
     }
   }, [refresh]);
 
@@ -85,7 +99,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
         await replyPermission(turnId, toolCallId, decision);
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [refresh],
@@ -96,7 +110,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
     try {
       setSelected(await coworkApi.get(id));
     } catch (e) {
-      setErr(String(e));
+      setErr(formatApiError(e));
     }
   }, []);
 
@@ -112,7 +126,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
         await coworkApi.cancel(id);
         await refresh();
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
     },
     [refresh],

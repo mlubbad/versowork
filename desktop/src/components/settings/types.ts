@@ -107,9 +107,9 @@ export const SETTINGS_NAV: { group: string; items: SettingsNavItem[] }[] = [
       { id: "billing", label: "Billing", icon: "chart", keywords: "plan payment invoices subscription" },
       { id: "usage", label: "Usage", icon: "chart", keywords: "limits credits session weekly" },
       { id: "capabilities", label: "Capabilities", icon: "bulb", keywords: "memory artifacts code execution search network tools autonomy approvals" },
-      { id: "claude-code", label: "Claude Code", icon: "code", keywords: "sessions worktree pull requests browser tokens" },
+      { id: "claude-code", label: "VersoWork Code", icon: "code", keywords: "code sessions worktree pull requests browser tokens" },
       { id: "cowork", label: "Cowork", icon: "note", keywords: "dispatch files trusted folders instructions" },
-      { id: "chrome", label: "Claude in Chrome", icon: "share", keywords: "browser extension sites permissions" },
+      { id: "chrome", label: "VersoWork in Chrome", icon: "share", keywords: "browser extension chrome edge brave arc firefox sites permissions" },
     ],
   },
   {

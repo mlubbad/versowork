@@ -5,11 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import {
   type Capacity,
+  formatApiError,
   type Project,
   type ProjectFile,
   type ProjectPatch,
   projects as projectApi,
 } from "../api/client";
+import { BACKEND_ONLINE_EVENT } from "./useBackendHealth";
 
 export function useProjects() {
   const [list, setList] = useState<Project[]>([]);
@@ -21,12 +23,19 @@ export function useProjects() {
       setList(await projectApi.list());
       setErr(null); // recovery clears the sidebar alert — errors never stick
     } catch (e) {
-      setErr(String(e));
+      setErr(formatApiError(e));
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => void refresh();
+    window.addEventListener(BACKEND_ONLINE_EVENT, onOnline);
+    return () => window.removeEventListener(BACKEND_ONLINE_EVENT, onOnline);
   }, [refresh]);
 
   const create = useCallback(
@@ -37,7 +46,7 @@ export function useProjects() {
         setActive(p.id);
         return p.id;
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
         return null;
       }
     },
@@ -52,7 +61,7 @@ export function useProjects() {
       try {
         await projectApi.update(pid, patch);
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
       await refresh();
     },
@@ -64,7 +73,7 @@ export function useProjects() {
       try {
         await projectApi.del(pid);
       } catch (e) {
-        setErr(String(e));
+        setErr(formatApiError(e));
       }
       if (active === pid) setActive(null);
       await refresh();

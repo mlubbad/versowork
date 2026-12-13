@@ -90,6 +90,41 @@ export class ApiError extends Error {
   }
 }
 
+// Detect transient browser/WKWebView socket or connection-refused errors (`TypeError: Load failed`
+// in Safari/WKWebView, `Failed to fetch` in Chromium, `NetworkError` in Firefox).
+export function isNetworkLoadError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  if (e instanceof ApiError) return false;
+  const msg = `${e.name} ${e.message}`.toLowerCase();
+  return (
+    msg.includes("load failed") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed")
+  );
+}
+
+// Human-clear error formatter so raw developer exceptions (`TypeError: Load failed`)
+// are never rendered directly into UI text nodes.
+export function formatApiError(
+  e: unknown,
+  fallback = "Couldn't reach the local workspace service.",
+): string {
+  if (isNetworkLoadError(e)) {
+    return "Local workspace service is reconnecting. Try again in a moment.";
+  }
+  if (e instanceof ApiError) {
+    if (e.status === 401) {
+      return "Session token out of sync with the local service. Click Retry to reconnect.";
+    }
+    return e.detail || fallback;
+  }
+  if (e instanceof Error && e.message) {
+    return e.message;
+  }
+  return fallback;
+}
+
 // A hung request (backend deadlocked, connection stalled) would otherwise leave the UI
 // spinner spinning forever. Bound every JSON REST call with a generous deadline — the
 // SSE agent turn (streamTurn) and multipart uploads are separate paths, so nothing slow-
@@ -100,16 +135,17 @@ async function request<T>(method: string, path: string, body?: unknown,
                           timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const localTok = await resolveLocalApiToken();
-  const canRetryColdBoot =
-    method === "GET" &&
-    isTauriShell() &&
-    import.meta.env?.MODE !== "test";
+  let localTok = await resolveLocalApiToken();
+  const inShellProd = isTauriShell() && import.meta.env?.MODE !== "test";
+  const canRetryGet = method === "GET" && inShellProd;
   let attempt = 0;
+  let retriedAuth = false;
   try {
-    // During Tauri cold boot, the PyInstaller onefile sidecar unpacks before binding
-    // 127.0.0.1:18410 (~2-13s). Transparently retry initial GET requests until the
-    // loopback socket opens so the sidebar never flashes "Couldn't load history".
+    // 1. During Tauri cold boot (~2-13s while PyInstaller unpacks), retry GETs across the
+    //    30s startup window.
+    // 2. Anytime after boot, retry idempotent GETs up to 2 fast attempts (200ms, 500ms)
+    //    so a half-closed uvicorn keep-alive loopback socket in WKWebView never leaks
+    //    `TypeError: Load failed` into the UI.
     for (;;) {
       let resp: Response;
       try {
@@ -123,17 +159,23 @@ async function request<T>(method: string, path: string, body?: unknown,
           signal: ctrl.signal,
         });
       } catch (netErr) {
-        if (
-          !ctrl.signal.aborted &&
-          canRetryColdBoot &&
-          Date.now() - SHELL_BOOT_TS < COLD_BOOT_RETRY_WINDOW_MS
-        ) {
+        const inColdBoot = Date.now() - SHELL_BOOT_TS < COLD_BOOT_RETRY_WINDOW_MS;
+        const maxFastRetries = inColdBoot ? 40 : 2;
+        if (!ctrl.signal.aborted && canRetryGet && attempt < maxFastRetries) {
           attempt += 1;
-          const delay = Math.min(2000, 400 + attempt * 350);
+          const delay = inColdBoot
+            ? Math.min(2000, 350 + attempt * 300)
+            : attempt * 250;
           await new Promise((r) => setTimeout(r, delay));
           continue;
         }
         throw netErr;
+      }
+      if (resp.status === 401 && inShellProd && !retriedAuth) {
+        retriedAuth = true;
+        (window as unknown as { __OCD_API_TOKEN__?: string }).__OCD_API_TOKEN__ = undefined;
+        localTok = await resolveLocalApiToken();
+        if (localTok) continue;
       }
       if (!resp.ok) {
         let detail = resp.statusText;
