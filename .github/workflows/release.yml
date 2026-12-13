@@ -82,15 +82,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Sign every macOS Mach-O sidecar + outer .app bundle (defaults to deep ad-hoc "-"
-          # with entitlements.plist when no paid Apple Developer ID secret is configured, and
-          # seamlessly upgrades to full Developer ID + Apple Notarization when set).
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Note: do NOT set empty APPLE_CERTIFICATE / APPLE_ID env vars here — Rust's
+          # std::env::var("APPLE_CERTIFICATE").is_ok() treats "" as present and runs
+          # `security import` on empty bytes. Ad-hoc signing ("-") + entitlements.plist
+          # are configured directly in desktop/src-tauri/tauri.conf.json.
           # Bake the loopback backend base into the bundle so the packaged webview
           # calls the sidecar on 127.0.0.1:8000 (a relative "/api" has no server to
           # hit — there's no dev proxy in a native shell). The runtime tauriApiBase()
