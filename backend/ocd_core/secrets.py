@@ -189,7 +189,10 @@ _store_lock = threading.Lock()
 def _backend_store() -> SecretStore:
     """Return the process-wide secret backend, choosing the best one once.
 
-    Override with ``OCD_SECRET_BACKEND=keyring|file|memory``.
+    Override with ``OCD_SECRET_BACKEND=keyring|file|memory``. Defaults to
+    ``EncryptedFileStore`` (0600 Fernet-encrypted vault under OCD_DATA_DIR/runtime)
+    so ad-hoc-signed macOS bundle upgrades never hang or fail with Keychain CDHash
+    ACL errors when reading or rotating existing provider API keys.
     """
     global _store
     with _store_lock:
@@ -202,13 +205,14 @@ def _backend_store() -> SecretStore:
             _store = EncryptedFileStore()
         elif backend == "keyring":
             _store = KeyringStore()
-        elif _keyring_usable():
-            _store = KeyringStore()
         else:
             try:
                 _store = EncryptedFileStore()
             except Exception:
-                _store = MemoryStore()
+                if _keyring_usable():
+                    _store = KeyringStore()
+                else:
+                    _store = MemoryStore()
         return _store
 
 

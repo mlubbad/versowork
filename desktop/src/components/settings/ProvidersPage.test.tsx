@@ -214,4 +214,37 @@ describe("ProvidersPage — large catalogs (search + cap)", () => {
     expect(screen.queryByLabelText("Search Ollama models")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
   });
+
+  it("NVIDIA NIM Load models hides retired built-ins missing from live GET /models", async () => {
+    const { providers } = await import("../../api/client");
+    const NVIDIA = {
+      id: "nvidia",
+      label: "NVIDIA NIM",
+      is_local: false,
+      requires_key: true,
+      has_key: true,
+      default_model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      models: ["nvidia/nemotron-3.5-super-vl-120b-a12b", "retired/old-model"],
+      docs: "",
+      is_default: true,
+    };
+    vi.mocked(providers.list).mockResolvedValue([NVIDIA]);
+    vi.mocked(providers.availableModels).mockResolvedValue({
+      id: "nvidia",
+      ok: true,
+      models: ["nvidia/nemotron-3.5-super-vl-120b-a12b", "poolside/laguna-xs-2.1"],
+    });
+    const onPick = vi.fn();
+    render(<ProvidersPage active={{ provider: "nvidia", model: "retired/old-model" }} onPick={onPick} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Load models/i }));
+    await waitFor(() =>
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          custom_models: { nvidia: ["poolside/laguna-xs-2.1"] },
+          hidden_models: { nvidia: ["retired/old-model"] },
+        }),
+      ));
+    expect(onPick).toHaveBeenCalledWith("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(screen.queryByRole("button", { name: "retired/old-model" })).not.toBeInTheDocument();
+  });
 });

@@ -13,7 +13,34 @@ import os
 import threading
 
 from . import keys
-from .providers import CUSTOM_BASE_URL_ENV, default_provider_id, get_provider
+from .providers import (
+    CUSTOM_BASE_URL_ENV,
+    RETIRED_NVIDIA_MODELS,
+    default_provider_id,
+    get_provider,
+)
+
+# Non-chat microservice slugs exposed by NVIDIA NIM's shared GET /v1/models endpoint
+# (embeddings, CLIP, PII extractors, safety guard classifiers, translation/video detectors)
+# that reject or misbehave on /v1/chat/completions.
+_NVIDIA_NON_CHAT_TOKENS: tuple[str, ...] = (
+    "embed",
+    "nvclip",
+    "gliner",
+    "synthetic-video-detector",
+    "nemoguard",
+    "safety-guard",
+    "content-safety",
+    "riva-translate",
+    "nemoretriever",
+)
+
+
+def is_nvidia_chat_model(model_id: str) -> bool:
+    low = (model_id or "").strip().lower()
+    if not low:
+        return False
+    return not any(tok in low for tok in _NVIDIA_NON_CHAT_TOKENS)
 
 
 class LLMConfigError(RuntimeError):
@@ -92,8 +119,12 @@ def list_provider_models(provider_id: str | None = None) -> list[str]:
     catalog (e.g. NVIDIA) can be populated from its real, live list instead of a guessed
     hardcoded set. Raises on an unreachable/unauthorized endpoint or one without a models
     endpoint; callers handle the failure."""
-    listed = get_client(provider_id).models.list()
-    return [i for i in (getattr(m, "id", None) for m in (getattr(listed, "data", None) or [])) if i]
+    pid = (provider_id or default_provider_id()).strip()
+    listed = get_client(pid).models.list()
+    raw = [i for i in (getattr(m, "id", None) for m in (getattr(listed, "data", None) or [])) if i]
+    if pid == "nvidia":
+        return [m for m in raw if is_nvidia_chat_model(m)]
+    return raw
 
 
 def probe_provider(provider_id: str | None = None) -> tuple[bool, str]:
@@ -158,6 +189,9 @@ def resolve_turn_client(model: str | None, provider: str | None = None):
         pid, bare = split_model(model)
     client = get_client(pid)
     prov = get_provider(pid)
+    effective_pid = (pid or default_provider_id()).strip()
+    if effective_pid == "nvidia" and bare in RETIRED_NVIDIA_MODELS and prov.default_model:
+        bare = prov.default_model
     fallback = prov.default_model if (prov.default_model and prov.default_model != bare) else None
     return client, bare, fallback
 

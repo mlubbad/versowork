@@ -236,7 +236,9 @@ def test_nvidia_provider_in_catalog():
     p = llm.get_provider("nvidia")
     assert "integrate.api.nvidia.com" in (p.base_url or "")
     assert p.requires_key is True and p.is_local is False
-    assert p.default_model == "z-ai/glm-5.2" and "z-ai/glm-5.2" in p.models
+    assert p.default_model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert "nvidia/nemotron-3.5-super-vl-120b-a12b" in p.models
+    assert "z-ai/glm-5.2" not in p.models
 
 
 def test_explicit_provider_keeps_vendor_prefixed_model_verbatim():
@@ -244,17 +246,38 @@ def test_explicit_provider_keeps_vendor_prefixed_model_verbatim():
     # ("qwen/", "nvidia/", "openai/") must NOT be split when the provider is explicit —
     # the endpoint needs the FULL id, else the wrong model is sent.
     llm_keys.set_api_key("nvidia", "sk-x")
-    for mid in ("qwen/qwen2.5-coder-32b-instruct",
-                "nvidia/llama-3.1-nemotron-70b-instruct",
-                "openai/gpt-oss-120b", "z-ai/glm-5.2"):
+    for mid in ("qwen/qwen3-coder-32b",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "openai/gpt-oss-20b",
+                "mistralai/mistral-large-4-1t-a52b"):
         _client, model, _fallback = llm.resolve_turn_client(mid, provider="nvidia")
         assert model == mid  # verbatim, prefix intact
 
 
-def test_list_provider_models_returns_live_ids(monkeypatch):
-    monkeypatch.setattr(llm_client, "get_client",
-                        lambda pid=None: _client_with_models(["a", "b", "c"]))
-    assert llm.list_provider_models("nvidia") == ["a", "b", "c"]
+def test_retired_nvidia_model_remaps_to_live_default():
+    llm_keys.set_api_key("nvidia", "sk-x")
+    _client, model, fallback = llm.resolve_turn_client("z-ai/glm-5.2", provider="nvidia")
+    assert model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert fallback is None
+
+
+def test_list_provider_models_returns_live_ids_and_filters_nvidia_non_chat(monkeypatch):
+    monkeypatch.setattr(
+        llm_client,
+        "get_client",
+        lambda pid=None: _client_with_models([
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/embed-qa-4",
+            "nvidia/nvclip",
+            "fastino/gliner2-pii",
+            "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "poolside/laguna-xs-2.1",
+        ]),
+    )
+    assert llm.list_provider_models("nvidia") == [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "poolside/laguna-xs-2.1",
+    ]
 
 
 def test_available_models_route_lists_and_reports_failure(monkeypatch):
@@ -262,9 +285,9 @@ def test_available_models_route_lists_and_reports_failure(monkeypatch):
     from fastapi.testclient import TestClient
     c = TestClient(app)
     monkeypatch.setattr(llm_client, "get_client",
-                        lambda pid=None: _client_with_models(["z-ai/glm-5.2", "meta/llama-3.3-70b-instruct"]))
+                        lambda pid=None: _client_with_models(["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b"]))
     ok = c.get("/providers/nvidia/available-models").json()
-    assert ok["ok"] is True and "z-ai/glm-5.2" in ok["models"]
+    assert ok["ok"] is True and "nvidia/nemotron-3.5-super-vl-120b-a12b" in ok["models"]
 
     def boom(pid=None):
         raise RuntimeError("connection refused")

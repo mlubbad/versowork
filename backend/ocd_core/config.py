@@ -98,10 +98,10 @@ GENERIC_COLS = {
 
 # --- models ---
 # Defaults follow the app's default provider (NVIDIA NIM, see llm/providers.py):
-# the GLM-5.2 reasoning flagship for agent turns, a small fast NIM model for the
-# cheap utility calls (conversation titles). Both are still env-overridable.
-AGENT_MODEL = os.getenv("AGENT_MODEL", os.getenv("PLANNER_MODEL", "z-ai/glm-5.2"))
-FLASH_MODEL = os.getenv("FLASH_MODEL", "meta/llama-3.1-8b-instruct")
+# the multimodal Nemotron-3.5 Super VL 120B flagship for agent turns, and a fast
+# non-reasoning NIM model for cheap utility calls (conversation titles).
+AGENT_MODEL = os.getenv("AGENT_MODEL", os.getenv("PLANNER_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"))
+FLASH_MODEL = os.getenv("FLASH_MODEL", "poolside/laguna-xs-2.1")
 VISION_MODEL = os.getenv("VISION_MODEL", "glm-4v-plus")
 _glm_default = f"{AGENT_MODEL},glm-4.5-air,glm-4-flash,glm-4-long"
 GLM_MODELS = list(dict.fromkeys(

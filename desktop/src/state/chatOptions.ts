@@ -20,9 +20,29 @@ export interface ChatOptions {
 
 export const RESPONSE_STYLES = ["normal", "concise", "explanatory", "formal"] as const;
 
+export const RETIRED_NVIDIA_MODELS = new Set([
+  "z-ai/glm-5.2",
+  "deepseek-ai/deepseek-r1",
+  "meta/llama-3.3-70b-instruct",
+  "meta/llama-3.1-8b-instruct",
+  "qwen/qwen2.5-coder-32b-instruct",
+  "nvidia/llama-3.1-nemotron-70b-instruct",
+  "openai/gpt-oss-120b",
+  "mistralai/mixtral-8x22b-instruct-v0.1",
+]);
+
+export const DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+
+export function sanitizeProviderModel(provider: string, model: string): string {
+  if ((provider || "nvidia") === "nvidia" && RETIRED_NVIDIA_MODELS.has(model)) {
+    return DEFAULT_NVIDIA_MODEL;
+  }
+  return model;
+}
+
 export const DEFAULT_CHAT_OPTIONS: ChatOptions = {
   provider: "nvidia",
-  model: "z-ai/glm-5.2",
+  model: DEFAULT_NVIDIA_MODEL,
   effort: "High",
   thinking: true,
   webSearch: false,

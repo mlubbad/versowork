@@ -1,5 +1,5 @@
 {
-  "model": "z-ai/glm-5.2",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
   "effort": "High",
   "theme": "light"
 }

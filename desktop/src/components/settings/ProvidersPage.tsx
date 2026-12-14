@@ -144,19 +144,36 @@ export function ProvidersPage({
       }
       const base = p.models ?? [];
       const cust = custom[p.id] ?? [];
-      const have = new Set([...base, ...cust]);
+      const liveSet = new Set(res.models.filter(Boolean));
+      // On rotating hosted gateways like NVIDIA NIM, GET /models is authoritative: drop
+      // stale custom entries and auto-hide retired built-ins missing from the live catalog.
+      const baseCust = p.id === "nvidia" && liveSet.size > 0 ? cust.filter((m) => liveSet.has(m)) : cust;
+      const have = new Set([...base, ...baseCust]);
       const fresh = res.models.filter((m) => m && !have.has(m));
-      const nextCustom = fresh.length ? { ...custom, [p.id]: [...cust, ...fresh] } : custom;
-      // Un-hide any returned models the user had removed, so a reload brings them back.
-      const nextHidden = hidden[p.id]?.length
-        ? { ...hidden, [p.id]: hidden[p.id].filter((m) => !res.models.includes(m)) }
-        : hidden;
+      const nextCustom =
+        fresh.length || baseCust.length !== cust.length
+          ? { ...custom, [p.id]: [...baseCust, ...fresh] }
+          : custom;
+      // Un-hide any returned models the user had removed; for NVIDIA NIM also hide built-ins
+      // that have been retired from the live endpoint.
+      const prevHidden = (hidden[p.id] ?? []).filter((m) => !liveSet.has(m));
+      const retiredBuiltins =
+        p.id === "nvidia" && liveSet.size > 0 ? base.filter((m) => !liveSet.has(m)) : [];
+      const mergedHidden = Array.from(new Set([...prevHidden, ...retiredBuiltins]));
+      const nextHidden =
+        mergedHidden.length !== (hidden[p.id] ?? []).length
+          ? { ...hidden, [p.id]: mergedHidden }
+          : hidden;
       setCustom(nextCustom);
       setHidden(nextHidden);
       setProbe((pr) => ({
         ...pr,
         [p.id]: { ok: true, detail: `Loaded ${res.models.length} models (${fresh.length} new).` },
       }));
+      if (p.id === active.provider && liveSet.size > 0 && !liveSet.has(active.model)) {
+        const replacement = base.find((m) => liveSet.has(m)) ?? res.models[0];
+        if (replacement) onPick(p.id, replacement);
+      }
       if (nextCustom !== custom || nextHidden !== hidden) {
         await settingsApi.save({ custom_models: nextCustom, hidden_models: nextHidden });
       }
@@ -269,7 +286,13 @@ export function ProvidersPage({
               <div className="key-entry">
                 <input
                   type="password"
-                  placeholder={p.key_optional ? `${p.label} access token (optional)` : `${p.label} API key`}
+                  placeholder={
+                    p.key_optional
+                      ? `${p.label} access token (optional)`
+                      : p.has_key
+                        ? `•••••••• (${p.label} key saved in keychain — paste to replace)`
+                        : `${p.label} API key`
+                  }
                   aria-label={p.key_optional ? `${p.label} access token (optional)` : `${p.label} API key`}
                   value={keyDraft[p.id] ?? ""}
                   onChange={(e) => setKeyDraft((d) => ({ ...d, [p.id]: e.target.value }))}

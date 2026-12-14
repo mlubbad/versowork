@@ -90,3 +90,19 @@ def test_liquid_glass_themes_roundtrip(monkeypatch, tmp_path):
         saved = s.save_settings({"theme": choice})
         assert saved["theme"] == choice
         assert s.get_settings()["theme"] == choice
+
+
+def test_retired_nvidia_models_auto_migrate_on_read(monkeypatch, tmp_path):
+    monkeypatch.setenv("OCD_DATA_DIR", str(tmp_path))
+    import ocd_core.config as c
+    import ocd_core.settings as s
+    importlib.reload(c)
+    importlib.reload(s)
+    c.SETTINGS_FILE.write_text(
+        '{"provider": "nvidia", "model": "z-ai/glm-5.2", '
+        '"visible_models": {"nvidia": ["z-ai/glm-5.2", "nvidia/nemotron-3-ultra-550b-a55b"]}}',
+        encoding="utf-8",
+    )
+    got = s.get_settings()
+    assert got["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert got["visible_models"]["nvidia"] == ["nvidia/nemotron-3-ultra-550b-a55b"]

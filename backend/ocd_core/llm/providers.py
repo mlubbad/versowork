@@ -121,16 +121,19 @@ _BUILTINS: tuple[Provider, ...] = (
              docs="https://docs.mistral.ai"),
     # NVIDIA NIM: one OpenAI-compatible endpoint fronting build.nvidia.com's large,
     # frequently-rotating catalog of open models. Model ids are vendor-prefixed
-    # ("z-ai/glm-5.2", "meta/llama-3.3-70b-instruct", "nvidia/…"). This is a starter set
-    # led by the GLM-5.2 flagship — use "Load models" on the card to pull the provider's
-    # full live catalog, or type any id the endpoint accepts.
+    # ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b", …).
+    # Starter set verified live against integrate.api.nvidia.com/v1 — use "Load models" on
+    # the card to pull the provider's current chat catalog, or type any id it accepts.
     Provider("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1",
-             "NVIDIA_API_KEY", "z-ai/glm-5.2",
-             ("z-ai/glm-5.2", "deepseek-ai/deepseek-r1",
-              "meta/llama-3.3-70b-instruct", "meta/llama-3.1-8b-instruct",
-              "qwen/qwen2.5-coder-32b-instruct",
-              "nvidia/llama-3.1-nemotron-70b-instruct",
-              "openai/gpt-oss-120b", "mistralai/mixtral-8x22b-instruct-v0.1"),
+             "NVIDIA_API_KEY", "nvidia/nemotron-3.5-super-vl-120b-a12b",
+             ("nvidia/nemotron-3.5-super-vl-120b-a12b",
+              "nvidia/nemotron-3-ultra-550b-a55b",
+              "thinkingmachines/inkling-2-mini",
+              "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+              "nvidia/nemotron-3.5-lightning-30b-a3b",
+              "poolside/laguna-xs-2.1",
+              "mistralai/mistral-large-4-1t-a52b",
+              "thinkingmachines/inkling-2-small"),
              docs="https://build.nvidia.com/models"),
     Provider("ollama", "Ollama (local)", "http://localhost:11434/v1", "OLLAMA_API_KEY",
              "llama3.1",
@@ -149,6 +152,21 @@ _BUILTINS: tuple[Provider, ...] = (
 )
 
 _REGISTRY: dict[str, Provider] = {p.id: p for p in _BUILTINS}
+
+# Retired NVIDIA NIM model ids that now return HTTP 410 Gone / 404 on
+# integrate.api.nvidia.com/v1. Persisted settings.json files and stale client
+# overrides referencing these ids are transparently migrated to the current
+# NVIDIA NIM default so existing installs self-heal on upgrade.
+RETIRED_NVIDIA_MODELS: frozenset[str] = frozenset({
+    "z-ai/glm-5.2",
+    "deepseek-ai/deepseek-r1",
+    "meta/llama-3.3-70b-instruct",
+    "meta/llama-3.1-8b-instruct",
+    "qwen/qwen2.5-coder-32b-instruct",
+    "nvidia/llama-3.1-nemotron-70b-instruct",
+    "openai/gpt-oss-120b",
+    "mistralai/mixtral-8x22b-instruct-v0.1",
+})
 
 # The default provider for the whole app. Ships with NVIDIA NIM, whose catalog
 # fronts the GLM-5.2 flagship the app selects on first launch; override with

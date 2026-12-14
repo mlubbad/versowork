@@ -40,6 +40,24 @@ def _clamp_enums(s: dict) -> dict:
     return s
 
 
+def _migrate_retired_models(s: dict) -> dict:
+    """Self-heal persisted settings referencing retired NVIDIA NIM EOL model ids
+    (HTTP 410 Gone) so upgraded installations work out-of-the-box without manual edits."""
+    from .llm.providers import RETIRED_NVIDIA_MODELS, get_provider
+
+    nim_default = get_provider("nvidia").default_model or config.AGENT_MODEL
+    prov = (s.get("provider") or "nvidia").strip()
+    if prov == "nvidia" and s.get("model") in RETIRED_NVIDIA_MODELS and nim_default not in RETIRED_NVIDIA_MODELS:
+        s["model"] = nim_default
+    for list_key in ("visible_models", "custom_models"):
+        mapping = s.get(list_key)
+        if isinstance(mapping, dict) and isinstance(mapping.get("nvidia"), list):
+            cleaned = [m for m in mapping["nvidia"] if m not in RETIRED_NVIDIA_MODELS]
+            if cleaned != mapping["nvidia"]:
+                s[list_key] = {**mapping, "nvidia": cleaned}
+    return s
+
+
 def _settings_path():
     """The settings file for the current workspace. Local-first / flag-off and the `local`
     workspace use the historical ``settings.json`` (byte-for-byte); a non-local tenant gets
@@ -67,7 +85,7 @@ def get_settings() -> dict:
                 s.update({k: v for k, v in data.items() if k in config.DEFAULT_SETTINGS})
     except Exception:
         pass
-    return _clamp_enums(s)
+    return _migrate_retired_models(_clamp_enums(s))
 
 
 def save_settings(values: dict) -> dict:
@@ -77,7 +95,7 @@ def save_settings(values: dict) -> dict:
         from . import profile
         values["profile"] = profile.sanitize(values.get("profile"))
     s.update({k: v for k, v in values.items() if k in config.DEFAULT_SETTINGS})
-    _clamp_enums(s)  # never persist an out-of-enum value from a stale/buggy client
+    _migrate_retired_models(_clamp_enums(s))  # never persist an out-of-enum or retired EOL model
     # Atomic write (temp file + os.replace): a crash mid-write can never truncate
     # settings.json to invalid JSON, which get_settings() would silently reset to
     # defaults — wiping the user's model/provider/keys/automation config.

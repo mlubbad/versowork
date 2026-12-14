@@ -127,7 +127,23 @@ def test_backoff_delay_honors_retry_after_capped():
 def test_friendly_error_explains_rate_limit():
     msg = agent._friendly_error("Error code: 429 - {'title': 'Too Many Requests'}")
     assert "rate-limit" in msg.lower()
+    eol = agent._friendly_error(
+        "Error code: 410 - {'status': 410, 'detail': \"The model 'z-ai/glm-5.2' has reached its end of life\"}"
+    )
+    assert "410 Gone" in eol and "'z-ai/glm-5.2'" in eol
     assert agent._friendly_error("boom") == "LLM call failed: boom"
+
+
+def test_llm_create_preserves_primary_error_when_fallback_also_fails(no_sleep):
+    def create(model, **kw):
+        if model == "user-picked-model":
+            raise BadRequest()
+        raise ValueError("fallback-broken-model-error")
+
+    resp, note = asyncio.run(
+        agent._llm_create(_fake_llm(create), "user-picked-model", [], fallback_model="default-broken"))
+    assert resp is None
+    assert "400" in note and "fallback-broken-model-error" not in note
 
 
 # --- Streaming path: the actual 429 regression ------------------------------- #
@@ -176,3 +192,43 @@ def test_stream_chunks_gives_up_after_budget(no_thread_sleep):
     with pytest.raises(Exception) as ei:
         asyncio.run(collect())
     assert getattr(ei.value, "status_code", None) == 429
+
+
+def test_stream_llm_emits_reasoning_before_content_on_transition_chunk():
+    """TensorRT-LLM / NVIDIA NIM transition chunks at </think> carry BOTH
+    reasoning_content and content on the same delta; reasoning must emit first."""
+    chunk1 = types.SimpleNamespace(
+        usage=None,
+        choices=[types.SimpleNamespace(delta=types.SimpleNamespace(
+            reasoning_content="Simple", content=None, tool_calls=None,
+        ))],
+    )
+    chunk2 = types.SimpleNamespace(
+        usage=None,
+        choices=[types.SimpleNamespace(delta=types.SimpleNamespace(
+            reasoning_content=" greeting.", content="Mer", tool_calls=None,
+        ))],
+    )
+    chunk3 = types.SimpleNamespace(
+        usage=None,
+        choices=[types.SimpleNamespace(delta=types.SimpleNamespace(
+            reasoning_content=None, content="haba!", tool_calls=None,
+        ))],
+    )
+
+    def create(model, **kw):
+        return iter([chunk1, chunk2, chunk3])
+
+    async def collect():
+        events = []
+        async for ev in agent._stream_llm(_streaming_llm(create), "m", [], content_scope="answer"):
+            if "scope" in ev:
+                events.append((ev["scope"], ev["text"]))
+        return events
+
+    assert asyncio.run(collect()) == [
+        ("think", "Simple"),
+        ("think", " greeting."),
+        ("answer", "Mer"),
+        ("answer", "haba!"),
+    ]

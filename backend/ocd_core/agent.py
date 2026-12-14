@@ -491,14 +491,20 @@ def _backoff_delay(attempt: int, retry_after: float | None = None) -> float:
 
 
 def _friendly_error(msg: str) -> str:
-    """Turn a raw provider error into a user-actionable message. Rate limits are the
-    common case worth explaining (the turn is retried first; this is only shown once
-    the backoff budget is spent)."""
+    """Turn a raw provider error into a user-actionable message. Rate limits and
+    retired/end-of-life models (HTTP 410 Gone) are explained cleanly without dumping
+    raw JSON/Python dict strings into the chat timeline."""
     low = (msg or "").lower()
     if "429" in low or "too many requests" in low or "rate limit" in low or "ratelimit" in low:
         return ("The model provider is rate-limiting requests right now (HTTP 429). "
                 "Wait a few seconds and try again, or switch to a different "
                 "model/provider in Settings.")
+    if "410" in low or "end of life" in low or "no longer available" in low:
+        m_match = re.search(r"model\s+['\"]([^'\"]+)['\"]", msg or "", re.IGNORECASE)
+        retired = f"'{m_match.group(1)}'" if m_match else "selected"
+        return (f"The {retired} model has been retired by the provider (HTTP 410 Gone). "
+                "Pick an active model from the model selector below, or click "
+                "'Load models' in Settings -> Models & keys.")
     return f"LLM call failed: {msg}"
 
 
@@ -538,8 +544,10 @@ async def _llm_create(llm, model, messages, tools=None, temperature=0.1,
                 r = await _create_with_retry(llm, fallback_model, kw)
                 return r, (f"Model '{model}' is unavailable — fell back to "
                            f"{fallback_model}.")
-            except Exception as e2:
-                return None, str(e2)
+            except Exception:
+                # Preserve the PRIMARY model's error provenance so a failing fallback
+                # never misleads the user by naming a model they did not select.
+                return None, str(e)
         return None, str(e)
 
 
@@ -677,13 +685,18 @@ async def _stream_llm(llm, model, messages, tools=None, temperature=0.1,
                     continue
                 started = True
                 delta = chunk.choices[0].delta
+                # Always emit reasoning_of(delta) BEFORE delta.content: TensorRT-LLM /
+                # NIM transition chunks at the </think> boundary carry the final
+                # reasoning tail AND the first visible answer token on the SAME chunk.
+                # Emitting content first splits the opening word across a second
+                # Thinking block (e.g. "Mer" -> Thought(" greeting.") -> "haba!").
+                rc = reasoning_of(delta)
+                if rc:
+                    yield {"type": "delta", "scope": "think", "text": rc}
                 txt = getattr(delta, "content", None)
                 if txt:
                     content.append(txt)
                     yield {"type": "delta", "scope": content_scope, "text": txt}
-                rc = reasoning_of(delta)
-                if rc:
-                    yield {"type": "delta", "scope": "think", "text": rc}
                 for tcd in (getattr(delta, "tool_calls", None) or []):
                     acc = tool_acc.setdefault(tcd.index,
                                               {"id": "", "name": "", "arguments": "",
@@ -1564,7 +1577,10 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
             pass
 
     # ---- Planning pass (High/Max): explicit thinking before acting, streamed ----
-    if cfg["plan"]:
+    # Models with native provider-side reasoning (reasoning_content / extended thinking)
+    # already plan natively inside the main turn; running a separate 400-token synthetic
+    # planning call on them starves reasoning tokens and doubles latency.
+    if cfg["plan"] and not native_reasoning:
         plan_msgs = messages + [{"role": "user", "content":
             "Think first. In 2–5 short sentences outline how you'll approach this — what "
             "to look up, compute, and verify. Do NOT call tools or answer yet; plan only."}]

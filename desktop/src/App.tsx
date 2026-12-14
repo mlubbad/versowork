@@ -33,7 +33,7 @@ import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { Sidebar } from "./components/Sidebar";
 import { UsageMeter } from "./components/UsageMeter";
 import type { WorkspaceMode } from "./components/WorkspaceBar";
-import { type ChatOptions, DEFAULT_CHAT_OPTIONS } from "./state/chatOptions";
+import { type ChatOptions, DEFAULT_CHAT_OPTIONS, sanitizeProviderModel } from "./state/chatOptions";
 import { greeting } from "./state/greeting";
 import { exportSlug, toMarkdown } from "./state/exportConversation";
 import { type Drafts, getDraft, setDraft } from "./state/drafts";
@@ -237,13 +237,23 @@ export default function App() {
   }, [currentCid]);
 
   // Apply a settings change to the open conversation (persisting its override) or,
-  // for a not-yet-created chat, to the workspace defaults.
+  // for a not-yet-created chat, to the workspace defaults (and settings.json on disk).
   const applyOptions = useCallback(
     (patch: Partial<ChatOptions>) => {
       setActive((prev) => {
-        const next = { ...prev, ...patch };
-        if (currentCid) setConvOverrides((o) => ({ ...o, [currentCid]: next }));
-        else setDefaults(next);
+        const nextProvider = patch.provider ?? prev.provider;
+        const nextModel = sanitizeProviderModel(nextProvider, patch.model ?? prev.model);
+        const next = { ...prev, ...patch, provider: nextProvider, model: nextModel };
+        if (currentCid) {
+          setConvOverrides((o) => ({ ...o, [currentCid]: next }));
+        } else {
+          setDefaults(next);
+          if (patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined) {
+            void settingsApi
+              .save({ provider: next.provider, model: next.model, effort: next.effort })
+              .catch(() => {});
+          }
+        }
         return next;
       });
     },
@@ -259,12 +269,16 @@ export default function App() {
         .then((s) => {
           setProfileName(s.profile?.call_me || s.profile?.name || "");
           setApprovalMode(s.permission_mode ?? "ask");
-          const seeded = (d: ChatOptions): ChatOptions => ({
-            ...d,
-            provider: s.provider ?? d.provider,
-            model: s.model ?? d.model,
-            effort: s.effort ?? d.effort,
-          });
+          const seeded = (d: ChatOptions): ChatOptions => {
+            const provider = s.provider ?? d.provider;
+            const model = sanitizeProviderModel(provider, s.model ?? d.model);
+            return {
+              ...d,
+              provider,
+              model,
+              effort: s.effort ?? d.effort,
+            };
+          };
           setDefaults(seeded);
           setActive(seeded);
         })
@@ -970,9 +984,11 @@ export default function App() {
           onClose={() => setSettingsPage(null)}
           active={{ provider: defaults.provider, model: defaults.model }}
           onPick={(p, m) => {
-            // Settings picks the workspace default; also apply to the live conversation.
-            setDefaults((d) => ({ ...d, provider: p, model: m }));
-            applyOptions({ provider: p, model: m });
+            // Settings picks the workspace default, persists it to disk, and updates the live chat.
+            const cleanModel = sanitizeProviderModel(p, m);
+            setDefaults((d) => ({ ...d, provider: p, model: cleanModel }));
+            applyOptions({ provider: p, model: cleanModel });
+            void settingsApi.save({ provider: p, model: cleanModel }).catch(() => {});
           }}
           skills={{
             list: skillsMgr.list,

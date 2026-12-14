@@ -30,8 +30,19 @@ def test_helpers():
 
 
 def test_glm5_flagship_is_a_reasoner():
-    # The app's default model (z-ai/glm-5.2 on NVIDIA NIM): native thinking must
-    # engage, which agent.py gates on supports_reasoning().
     caps = catalog.capabilities("z-ai/glm-5.2")
     assert caps.reasoning is True and caps.tools is True
     assert caps.context_window >= 200_000
+
+
+def test_nemotron_flagships_capabilities():
+    # App default (nvidia/nemotron-3.5-super-vl-120b-a12b): multimodal + native thinking + tools.
+    super_vl = catalog.capabilities("nvidia/nemotron-3.5-super-vl-120b-a12b")
+    assert super_vl.vision is True and super_vl.reasoning is True and super_vl.tools is True
+    assert super_vl.context_window >= 262_144
+
+    ultra = catalog.capabilities("nvidia/nemotron-3-ultra-550b-a55b")
+    assert ultra.reasoning is True and ultra.tools is True and ultra.context_window >= 262_144
+
+    laguna = catalog.capabilities("poolside/laguna-xs-2.1")
+    assert laguna.reasoning is False and laguna.tools is True and laguna.context_window >= 131_072
