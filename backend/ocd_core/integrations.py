@@ -1340,6 +1340,129 @@ def _ddg_html_results(query: str, n: int) -> list[dict]:
         return []
 
 
+_BING_SEARCH_URL = "https://www.bing.com/search"
+
+
+def _unwrap_bing_url(href: str) -> str:
+    import base64
+    import html as _h
+    from urllib.parse import parse_qs, urlparse
+
+    href = _h.unescape(href or "").strip()
+    if "bing.com/ck/a" in href:
+        qs = parse_qs(urlparse(href).query)
+        u_vals = qs.get("u") or []
+        if u_vals:
+            u = u_vals[0]
+            if u.startswith("a1"):
+                b64 = u[2:]
+                b64 += "=" * (-len(b64) % 4)
+                with contextlib.suppress(Exception):
+                    return base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8", "replace")
+    return href
+
+
+def _parse_bing_html(html_src: str, n: int) -> list[dict]:
+    """Extract structured organic results from Bing HTML SERP (`li.b_algo`). Pure."""
+    import html as _h
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for block in re.findall(
+        r'<li[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>(.*?)</li>',
+        html_src or "",
+        re.DOTALL | re.IGNORECASE,
+    ):
+        m_a = re.search(
+            r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+            block,
+            re.DOTALL | re.IGNORECASE,
+        )
+        if not m_a:
+            continue
+        url = _unwrap_bing_url(m_a.group(1))
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        title = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m_a.group(2)))).strip()
+        m_snip = re.search(
+            r'<p[^>]*>(.*?)</p>|<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>(.*?)</div>',
+            block,
+            re.DOTALL | re.IGNORECASE,
+        )
+        snip_raw = (m_snip.group(1) or m_snip.group(2) or "") if m_snip else ""
+        snippet = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", snip_raw))).strip()[:300]
+        item = _result_item(title, url, snippet)
+        if item:
+            seen.add(url)
+            out.append(item)
+            if len(out) >= n:
+                break
+    return out
+
+
+def _parse_bing_rss(xml_src: str, n: int) -> list[dict]:
+    """Extract structured results from Bing RSS (`format=rss`). Pure."""
+    import html as _h
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for m in re.finditer(
+        r"<item>\s*<title>(.*?)</title>\s*<link>(.*?)</link>.*?<description>(.*?)</description>.*?</item>",
+        xml_src or "",
+        re.DOTALL | re.IGNORECASE,
+    ):
+        title = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))).strip()
+        url = _unwrap_bing_url(_h.unescape(m.group(2)).strip())
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        snippet = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m.group(3)))).strip()[:300]
+        item = _result_item(title, url, snippet)
+        if item:
+            seen.add(url)
+            out.append(item)
+            if len(out) >= n:
+                break
+    return out
+
+
+def _bing_html_results(query: str, n: int) -> list[dict]:
+    try:
+        from . import egress, egress_redact, observability
+
+        query, redaction_count = egress_redact.redact_secrets(query)
+        if redaction_count:
+            observability.audit({"event": "egress_redaction", "tool": "web_search",
+                                 "count": redaction_count})
+        with egress.pinned_client(timeout=15, follow_redirects=False) as client:
+            resp = client.get(
+                _BING_SEARCH_URL,
+                params={"q": query},
+                headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"},
+            )
+        return _parse_bing_html(resp.text, n)
+    except Exception:
+        return []
+
+
+def _bing_rss_results(query: str, n: int) -> list[dict]:
+    try:
+        from . import egress, egress_redact, observability
+
+        query, redaction_count = egress_redact.redact_secrets(query)
+        if redaction_count:
+            observability.audit({"event": "egress_redaction", "tool": "web_search",
+                                 "count": redaction_count})
+        with egress.pinned_client(timeout=15, follow_redirects=False) as client:
+            resp = client.get(
+                _BING_SEARCH_URL,
+                params={"q": query, "format": "rss"},
+                headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"},
+            )
+        return _parse_bing_rss(resp.text, n)
+    except Exception:
+        return []
+
+
 def _searxng_results(query: str, n: int, base_url: str) -> list[dict]:
     """Query a SearXNG instance's JSON API. Rejects non-http(s) URLs; localhost is fine
     (a self-hosted instance is trusted, so it is deliberately NOT SSRF-filtered).
@@ -1374,8 +1497,9 @@ def _searxng_results(query: str, n: int, base_url: str) -> list[dict]:
 
 
 def _web_results(query: str, n: int = 5) -> list[dict]:
-    """Structured web results via the configured provider, with a keyless DDG fallback
-    whenever SearXNG is unconfigured or returns nothing."""
+    """Structured web results via the configured provider, with a resilient keyless
+    fallback chain (DDG HTML -> Bing HTML -> Bing RSS) whenever SearXNG is unconfigured
+    or DuckDuckGo serves an HTTP 202 bot challenge."""
     query = (query or "").strip()
     if not query:
         return []
@@ -1385,7 +1509,11 @@ def _web_results(query: str, n: int = 5) -> list[dict]:
         if results:
             return results
         # SearXNG down/misconfigured — degrade gracefully rather than returning nothing.
-    return _ddg_html_results(query, n)
+    for backend in (_ddg_html_results, _bing_html_results, _bing_rss_results):
+        results = backend(query, n)
+        if results:
+            return results
+    return []
 
 
 def _format_web_block(query: str, results: list[dict]) -> str:
@@ -1622,6 +1750,299 @@ def _html_to_text(html_src: str) -> str:
 _WEB_FETCH_MAX_BYTES = int(os.getenv("OCD_WEB_FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
 
 
+def _extract_html_meta(html_src: str) -> str:
+    """Extract meta description / OpenGraph / JSON-LD text from <head> before it is
+    stripped, so sparse SPA shells still surface any server-populated summary."""
+    import html as _h
+
+    parts: list[str] = []
+    seen: set[str] = set()
+    for pat in (
+        r'<meta[^>]+(?:name|property)\s*=\s*["\'](?:description|og:description|twitter:description)["\'][^>]+content\s*=\s*["\'](.*?)["\']',
+        r'<meta[^>]+content\s*=\s*["\'](.*?)["\'][^>]+(?:name|property)\s*=\s*["\'](?:description|og:description|twitter:description)["\']',
+    ):
+        for m in re.finditer(pat, html_src or "", re.IGNORECASE | re.DOTALL):
+            val = re.sub(r"\s+", " ", _h.unescape(m.group(1))).strip()
+            if val and val not in seen:
+                seen.add(val)
+                parts.append(val)
+    for m in re.finditer(
+        r'<script[^>]+type\s*=\s*["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html_src or "",
+        re.IGNORECASE | re.DOTALL,
+    ):
+        with contextlib.suppress(Exception):
+            obj = json.loads(m.group(1).strip())
+            items = obj if isinstance(obj, list) else [obj]
+            for it in items:
+                if isinstance(it, dict):
+                    for key in ("description", "articleBody", "text"):
+                        v = it.get(key)
+                        if isinstance(v, str):
+                            val = re.sub(r"\s+", " ", _h.unescape(v)).strip()
+                            if val and val not in seen:
+                                seen.add(val)
+                                parts.append(val[:4000])
+    return "\n\n".join(parts)
+
+
+def _needs_js_render(html_src: str, body_text: str, ctype: str = "text/html") -> bool:
+    """True when an HTML response looks like an unrendered client-side SPA shell
+    (e.g. React/Vite/Next/Kaggle shell with <280 chars of visible body text + scripts)."""
+    if "html" not in (ctype or "").lower():
+        return False
+    if len((body_text or "").strip()) >= 280:
+        return False
+    low = (html_src or "").lower()
+    if "<script" not in low:
+        return False
+    spa_markers = (
+        "src=",
+        'type="module"',
+        "id=\"root\"",
+        "id='root'",
+        "id=\"app\"",
+        "id='app'",
+        "id=\"__next\"",
+        "site-container",
+        "enable javascript",
+        "<noscript",
+    )
+    return any(tok in low for tok in spa_markers)
+
+
+def _find_headless_chromium() -> str | None:
+    """Locate a local Chromium-family binary across macOS, Linux, and Windows."""
+    import shutil
+    import sys
+
+    override = (os.getenv("OCD_HEADLESS_BROWSER") or "").strip()
+    if override:
+        if override.lower() in ("0", "off", "false", "none"):
+            return None
+        if os.path.isfile(override):
+            return override
+    candidates: list[str] = []
+    if sys.platform == "darwin":
+        candidates.extend([
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ])
+    elif sys.platform == "win32":
+        for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.getenv(env_key)
+            if base:
+                candidates.extend([
+                    os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                    os.path.join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                ])
+    for cmd in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser"):
+        found = shutil.which(cmd)
+        if found:
+            candidates.append(found)
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+class _EgressGuardProxy:
+    """Ephemeral localhost HTTP + CONNECT proxy enforcing `egress.assert_public_url`
+    and connect-time DNS pinning (`egress._resolve_ips`) on EVERY request made by
+    headless Chromium (including JS subresources, WebSockets, and redirects).
+
+    Paired with Chromium's `--proxy-server=http://127.0.0.1:<port>` and
+    `--proxy-bypass-list=<-loopback>`, Chromium cannot directly dial `127.0.0.1`,
+    `localhost`, `169.254.169.254`, RFC1918 networks, or non-allowlisted ports."""
+
+    def __init__(self) -> None:
+        import socket
+        import threading
+
+        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._srv.bind(("127.0.0.1", 0))
+        self._srv.listen(32)
+        self.port: int = self._srv.getsockname()[1]
+        self._closed = False
+        self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+
+    def __enter__(self) -> _EgressGuardProxy:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._closed = True
+        with contextlib.suppress(Exception):
+            self._srv.close()
+
+    def _accept_loop(self) -> None:
+        import threading
+
+        while not self._closed:
+            try:
+                conn, _ = self._srv.accept()
+            except OSError:
+                break
+            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _pipe(src, dst) -> None:
+        try:
+            while True:
+                data = src.recv(32768)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                dst.shutdown(1)
+
+    def _handle_client(self, client_sock) -> None:
+        import socket
+        import threading
+        from urllib.parse import urlsplit
+
+        from . import egress
+
+        upstream = None
+        try:
+            client_sock.settimeout(10.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                chunk = client_sock.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            head, _, rest = buf.partition(b"\r\n\r\n")
+            first_line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+            parts = first_line.split(" ")
+            if len(parts) < 2:
+                return
+            method, target = parts[0].upper(), parts[1]
+            if method == "CONNECT":
+                host_port = target
+                if host_port.startswith("["):
+                    h_end = host_port.find("]")
+                    host = host_port[1:h_end]
+                    port_str = host_port[h_end + 2:] if len(host_port) > h_end + 2 else "443"
+                elif ":" in host_port:
+                    host, port_str = host_port.rsplit(":", 1)
+                else:
+                    host, port_str = host_port, "443"
+                port = int(port_str)
+                egress.assert_public_url(f"https://{host}:{port}/")
+                ips = egress._resolve_ips(host, port)
+                upstream = socket.create_connection((ips[0], port), timeout=10.0)
+                client_sock.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if rest:
+                    upstream.sendall(rest)
+                t1 = threading.Thread(target=self._pipe, args=(client_sock, upstream), daemon=True)
+                t2 = threading.Thread(target=self._pipe, args=(upstream, client_sock), daemon=True)
+                t1.start()
+                t2.start()
+                t1.join(timeout=15.0)
+                t2.join(timeout=15.0)
+            else:
+                sp = urlsplit(target)
+                if sp.scheme.lower() != "http" or not sp.hostname:
+                    client_sock.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    return
+                host = sp.hostname
+                port = sp.port or 80
+                egress.assert_public_url(target)
+                ips = egress._resolve_ips(host, port)
+                path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+                hdr_lines = head.split(b"\r\n")[1:]
+                rebuilt = [f"{method} {path_q} HTTP/1.1".encode("latin-1")]
+                for hl in hdr_lines:
+                    low_h = hl.lower()
+                    if low_h.startswith((b"proxy-connection:", b"proxy-authorization:")):
+                        continue
+                    rebuilt.append(hl)
+                rebuilt.append(b"Connection: close\r\n\r\n")
+                upstream = socket.create_connection((ips[0], port), timeout=10.0)
+                upstream.sendall(b"\r\n".join(rebuilt) + rest)
+                self._pipe(upstream, client_sock)
+        except Exception:
+            with contextlib.suppress(Exception):
+                client_sock.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        finally:
+            with contextlib.suppress(Exception):
+                client_sock.close()
+            if upstream is not None:
+                with contextlib.suppress(Exception):
+                    upstream.close()
+
+
+def _render_js_dom_safe(url: str, timeout_sec: float = 16.0) -> str:
+    """Render a JS-heavy SPA URL using a local headless Chromium browser jailed behind
+    `_EgressGuardProxy` and reaped via its own process group so no helpers leak."""
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+
+    from . import egress
+
+    egress.assert_public_url(url)
+    browser = _find_headless_chromium()
+    if not browser:
+        return ""
+    with tempfile.TemporaryDirectory(prefix="vw-headless-") as profile_dir, _EgressGuardProxy() as proxy:
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--disable-dev-shm-usage",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--block-new-web-contents",
+            "--blink-settings=imagesEnabled=false",
+            f"--user-data-dir={profile_dir}",
+            f"--proxy-server=http://127.0.0.1:{proxy.port}",
+            "--proxy-bypass-list=<-loopback>",
+            "--virtual-time-budget=5500",
+            "--dump-dom",
+            url,
+        ]
+        popen_kw: dict = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if sys.platform == "win32":
+            popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kw["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kw)
+        try:
+            stdout, _ = proc.communicate(timeout=timeout_sec)
+            return stdout or ""
+        except subprocess.TimeoutExpired:
+            return ""
+        finally:
+            if sys.platform != "win32":
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
+
+
 def web_fetch(url: str, approved_hosts: set[str] | None = None) -> tuple[str, list[dict]]:
     """Fetch one URL → (cleaned text for the model, source card list). http/https
     only, private/internal hosts blocked, HTML/text/JSON only.
@@ -1734,11 +2155,27 @@ def web_fetch(url: str, approved_hosts: set[str] | None = None) -> tuple[str, li
     except Exception as e:
         return f"web_fetch_tool_error: url_not_accessible ({str(e)[:120]})", []
     html = body.decode("utf-8", "replace")
+    final_url = cur if "cur" in locals() else url
     title = ""
     m = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
     if m:
         title = re.sub(r"\s+", " ", m.group(1)).strip()[:200]
-    text = _html_to_text(html)[:24000]
+    meta_text = _extract_html_meta(html) if "html" in ctype else ""
+    text = _html_to_text(html)
+    if _needs_js_render(html, text, ctype):
+        with contextlib.suppress(Exception):
+            rendered_dom = _render_js_dom_safe(final_url)
+            if rendered_dom:
+                rendered_text = _html_to_text(rendered_dom)
+                if len(rendered_text) > len(text):
+                    text = rendered_text
+                if not title:
+                    m2 = re.search(r"<title[^>]*>(.*?)</title>", rendered_dom, re.IGNORECASE | re.DOTALL)
+                    if m2:
+                        title = re.sub(r"\s+", " ", m2.group(1)).strip()[:200]
+    if meta_text and meta_text not in text:
+        text = f"{meta_text}\n\n{text}".strip() if text else meta_text
+    text = text[:24000]
     out = f"Fetched {url}\nTitle: {title}\nRetrieved: {_iso_now()}\n\n{text}"
     dom = _domain(url)
     src = [{"title": title or dom, "url": url, "snippet": text[:200].strip(),

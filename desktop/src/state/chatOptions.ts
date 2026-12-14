@@ -45,7 +45,7 @@ export const DEFAULT_CHAT_OPTIONS: ChatOptions = {
   model: DEFAULT_NVIDIA_MODEL,
   effort: "High",
   thinking: true,
-  webSearch: false,
+  webSearch: true,
   research: false,
   codeExec: false,
   style: "normal",

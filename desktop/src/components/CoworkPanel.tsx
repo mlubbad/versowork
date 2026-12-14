@@ -30,6 +30,7 @@ export function CoworkPanel({
   err,
   sched,
   projectName,
+  resolvedApprovalIds,
   onStart,
   onOpen,
   onBack,
@@ -44,6 +45,7 @@ export function CoworkPanel({
   err: string | null;
   sched: SchedControls;
   projectName: string;
+  resolvedApprovalIds?: string[];
   onStart: (goal: string, approval: "skip" | "manual") => void;
   onOpen: (id: string) => void;
   onBack: () => void;
@@ -54,7 +56,15 @@ export function CoworkPanel({
   onSwitchToChat?: () => void;
 }) {
   if (selected) {
-    return <ReviewView detail={selected} onBack={onBack} onCancel={onCancel} onResolveApproval={onResolveApproval} />;
+    return (
+      <ReviewView
+        detail={selected}
+        resolvedApprovalIds={resolvedApprovalIds}
+        onBack={onBack}
+        onCancel={onCancel}
+        onResolveApproval={onResolveApproval}
+      />
+    );
   }
   return (
     <CoworkHome
@@ -403,11 +413,13 @@ function ScheduleForm({
 
 function ReviewView({
   detail,
+  resolvedApprovalIds,
   onBack,
   onCancel,
   onResolveApproval,
 }: {
   detail: CoworkDetail;
+  resolvedApprovalIds?: string[];
   onBack: () => void;
   onCancel: (id: string) => void;
   onResolveApproval: (turnId: string, toolCallId: string, decision: "approve" | "decline") => void;
@@ -415,7 +427,14 @@ function ReviewView({
   const state = replayEvents(detail.goal, detail.event_list);
   const lastAssistant = state.messages.reduce((acc, m, i) => (m.role === "assistant" ? i : acc), -1);
   const b = statusBadge(detail.status);
-  const pending = state.pendingApproval;
+  const resolvedKey =
+    detail.turn_id && state.pendingApproval
+      ? `${detail.turn_id}:${state.pendingApproval.toolCallId}`
+      : "";
+  const pending =
+    state.pendingApproval && !(resolvedApprovalIds ?? []).includes(resolvedKey)
+      ? state.pendingApproval
+      : null;
   return (
     <div className="cw-detail">
       <div className="cw-detail-main">

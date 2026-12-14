@@ -209,7 +209,11 @@ class CoworkManager:
                     # from start() survived). Flush on a time throttle so a crash costs at
                     # most the last few seconds of events, without an I/O write per token.
                     now = time.monotonic()
-                    if now - last_flush >= _FLUSH_INTERVAL_SEC:
+                    ev_type = ev.get("type")
+                    if (
+                        ev_type in ("approval_required", "tool_result", "tool_error")
+                        or now - last_flush >= _FLUSH_INTERVAL_SEC
+                    ):
                         self._save()
                         last_flush = now
                 task.status = "error" if task.error else "done"

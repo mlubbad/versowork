@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from ocd_core import (
     agent,
     commands,
+    egress_policy,
     integrations,
     observability,
     opik_tracing,
@@ -93,16 +94,22 @@ async def agent_turn(req: AgentTurnRequest, user: str = Depends(current_user)):
         try:
             # Opik observability (opt-in) taps the event stream without touching it —
             # a no-op pass-through unless opik_enabled is on and the SDK is installed.
+            # Enable web_fetch whenever explicitly requested, whenever web_search is
+            # on, or whenever the user explicitly pasted an http(s):// URL in `goal`.
+            effective_web_fetch = bool(
+                o.web_fetch or o.web_search or egress_policy.extract_goal_hosts(goal)
+            )
             turn = agent.run_turn(
                     goal, history, req.project_id, req.model, proj_instr,
                     effort=req.effort, web_search=o.web_search, skill_instructions=skill_instr,
-                    research=o.research, extra_tools=extra_tools, web_fetch=o.web_fetch,
+                    research=o.research, extra_tools=extra_tools, web_fetch=effective_web_fetch,
                     code_exec=o.code_exec, bash=o.bash, text_editor=o.text_editor, memory=o.memory,
                     provider=req.provider, turn_id=turn_id, permission_mode=req.permission_mode,
                     artifacts=o.artifacts, user_profile=user_profile, subagents=o.subagents,
                     project_memory=proj_mem, images=req.images, style=req.style or "",
                     workspace_root=ws_root, workspace_rules=ws_rules,
-                    skill_builder=build_skill)
+                    skill_builder=build_skill,
+                    allow_cowork_escalation=o.allow_cowork_escalation)
             async for ev in opik_tracing.traced(
                     turn, goal=goal, model=req.model, provider=req.provider,
                     effort=req.effort, turn_id=turn_id, tags=["chat"]):

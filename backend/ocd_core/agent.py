@@ -259,6 +259,24 @@ PLAN_TOOL = {"type": "function", "function": {
                                 "to change / what will be verified)."}},
         "required": ["plan"]}}}
 
+DELEGATE_COWORK_TOOL = {"type": "function", "function": {
+    "name": "delegate_to_cowork",
+    "description": (
+        "Implicitly escalate and switch this request from Chat into an autonomous Cowork "
+        "task ONLY when the user's request requires capabilities NOT enabled in this Chat "
+        "turn (such as Python code_execution, bash shell commands, file editing, subagents, "
+        "or web access if web tools were turned off in Chat) OR when the user explicitly "
+        "asks for an autonomous multi-step background/Cowork run. NEVER call this for "
+        "normal Q&A, writing code, or explaining URLs/web topics that your active Chat "
+        "tools (web_fetch, web_search) can answer directly."),
+    "parameters": {"type": "object", "properties": {
+        "goal": {"type": "string",
+                 "description": "Self-contained task brief for Cowork, preserving any URLs, "
+                                "constraints, and context from the conversation."},
+        "reason": {"type": "string",
+                   "description": "Short reason why Cowork capabilities are needed."}},
+        "required": ["goal"]}}}
+
 MEMORY_TOOL = {"type": "function", "function": {
     "name": "memory",
     "description": "Persistent cross-conversation memory under /memories. Commands: view, "
@@ -794,6 +812,7 @@ TOOL_LABELS = {
     "authenticate":  ("Signing in connector", "Connector signed in", "key"),
     "browser_tab":   ("Using browser tab", "Used browser tab", "globe"),
     "computer_use":  ("Operating desktop", "Operated desktop", "terminal"),
+    "delegate_to_cowork": ("Switching to Cowork", "Switched to Cowork", "sparkles"),
 }
 
 
@@ -858,6 +877,8 @@ def _tool_input(name: str, args: dict) -> str:
         desc = (args.get("description") or "subtask").strip()
         prompt = (args.get("prompt") or "").strip().replace("\n", " ")
         return (f"{desc} — {prompt}" if prompt else desc)[:300]
+    if name == "delegate_to_cowork":
+        return (args.get("goal") or "").strip().replace("\n", " ")[:300]
     if name == "exit_plan_mode":
         return (args.get("plan") or "").strip()[:2000]
     if name == "browser_tab":
@@ -887,7 +908,8 @@ def _exec_summary(res: dict) -> str:
 
 
 async def _run_one_tool(name, args, tc_id, active_project, goal, top_k,
-                        artifact_store=None, subagent=None, emit=None, ws=None) -> dict:
+                        artifact_store=None, subagent=None, emit=None, ws=None,
+                        cowork_starter=None) -> dict:
     """Execute ONE tool to completion and return a structured outcome (no UI events).
     Never raises — failures become {ok: False, ...} so the loop survives and the model
     can retry (Claude's is_error protocol, expressed in the tool-result string).
@@ -930,6 +952,15 @@ async def _run_one_tool(name, args, tc_id, active_project, goal, top_k,
                 return {"id": tc_id, "name": name, "ok": False,
                         "result": "ERROR: subagents are not enabled for this turn."}
             out = await subagent(args.get("prompt", ""), args.get("description", "subtask"))
+            out["id"], out["name"] = tc_id, name
+            return out
+
+        if name == "delegate_to_cowork":
+            if cowork_starter is None:
+                return {"id": tc_id, "name": name, "ok": False,
+                        "result": "ERROR: Cowork escalation is not enabled for this turn."}
+            out = await cowork_starter(args.get("goal", "") or goal,
+                                       args.get("reason", ""))
             out["id"], out["name"] = tc_id, name
             return out
 
@@ -1264,6 +1295,11 @@ def _completion_events(out: dict, streamed_artifacts: set | None = None):
                     "rows": t["rows"], "total": t["total"], "bytes": t["bytes"]})
     if out.get("sources"):
         evs.append({"type": "sources", "id": out["id"], "items": out["sources"]})
+    if out.get("cowork_task"):
+        ct = out["cowork_task"]
+        evs.append({"type": "cowork_started", "id": out["id"],
+                    "task_id": ct["task_id"], "title": ct["title"],
+                    "approval": ct["approval"]})
     if out.get("exec_files"):
         evs.extend(_exec_file_events(out))
     if out.get("artifact"):
@@ -1313,6 +1349,54 @@ def _project_context(active_project: str | None,
     return instructions or "", memory or ""
 
 
+def _cowork_escalation_section(
+    *,
+    web_search: bool,
+    web_fetch: bool,
+    code_exec: bool,
+    bash: bool,
+    text_editor: bool,
+    subagents: bool,
+    workspace_attached: bool,
+) -> str:
+    active_caps: list[str] = ["artifacts"]
+    missing_caps: list[str] = []
+    if web_search:
+        active_caps.append("web_search")
+    else:
+        missing_caps.append("web_search")
+    if web_fetch:
+        active_caps.append("web_fetch")
+    else:
+        missing_caps.append("web_fetch")
+    if code_exec:
+        active_caps.append("code_execution")
+    else:
+        missing_caps.append("code_execution")
+    if bash or workspace_attached:
+        active_caps.append("bash/workspace_files")
+    else:
+        missing_caps.extend(["bash", "text_editor"])
+    if subagents:
+        active_caps.append("spawn_subagent")
+    else:
+        missing_caps.append("spawn_subagent")
+    missing_str = ", ".join(missing_caps) if missing_caps else "background execution only"
+    active_str = ", ".join(active_caps)
+    return (
+        "# IMPLICIT COWORK ESCALATION\n"
+        f"Active tools in this Chat turn: {active_str}.\n"
+        f"Capabilities NOT active in this Chat turn (available in Cowork): {missing_str}.\n"
+        "- If your active Chat tools ALREADY cover the request (for example, fetching/explaining "
+        "a URL with `web_fetch`, searching the web with `web_search`, writing prose/code, or "
+        "creating an artifact), handle it directly in Chat and NEVER call `delegate_to_cowork`.\n"
+        "- If fulfilling the user's request genuinely requires one of the missing capabilities "
+        f"({missing_str}) OR the user asks for an autonomous multi-step background/Cowork job, "
+        "do NOT tell the user you lack that capability or ask them to switch tabs manually — "
+        "call `delegate_to_cowork` immediately so the app switches to Cowork automatically."
+    )
+
+
 async def run_turn(goal: str, history: list[dict], active_project: str | None,
                    model: str, project_instructions: str | None = None,
                    top_k: int = 6,
@@ -1326,7 +1410,8 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                    user_profile: str = "", subagents: bool = False,
                    workspace_root: str | None = None, workspace_rules: dict | None = None,
                    project_memory: str | None = None, images: list[str] | None = None,
-                   style: str = "", skill_builder: bool = False):
+                   style: str = "", skill_builder: bool = False,
+                   allow_cowork_escalation: bool = False):
     """Drive one agent turn, yielding events. `history` is prior (role/content) turns.
 
     `turn_id` + `permission_mode` enable the interactive HITL gate: when set (and the
@@ -1355,6 +1440,11 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
     """
     project_instructions, project_memory = _project_context(
         active_project, project_instructions, project_memory)
+    # Pre-approve hostnames of explicit http(s):// URLs typed directly by the user in
+    # `goal` (along with apex/www. sibling) so reading a user-pasted link never stops on
+    # a redundant first-contact domain prompt, while arbitrary model-chosen / third-party
+    # URLs remain strictly gated.
+    egress_policy.registry.seed_goal_hosts(active_project, goal)
     cfg = EFFORT.get(effort, EFFORT["High"])
     temperature = cfg["temp"]
     steps = max(cfg["steps"], 24 if research else 0)
@@ -1390,6 +1480,25 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
     if workspace_root:
         from .harness import env_context as _envctx
         extra_sections.append(_envctx.build(workspace_root))
+    cowork_escalation_on = bool(
+        allow_cowork_escalation
+        and turn_id
+        and not str(turn_id).startswith("ext_")
+        and not plan_mode
+        and not settings.get_settings().get("autonomy_paused")
+    )
+    if cowork_escalation_on:
+        extra_sections.append(
+            _cowork_escalation_section(
+                web_search=bool(web_search or research),
+                web_fetch=bool(web_fetch),
+                code_exec=bool(code_exec),
+                bash=bool(bash),
+                text_editor=bool(text_editor),
+                subagents=bool(subagents),
+                workspace_attached=bool(workspace_root),
+            )
+        )
     # Make uploads VISIBLE: list the project's knowledge files so the model reaches
     # for search_project_knowledge (or the workspace mirror) instead of hunting the
     # disk with whatever filesystem connector happens to be attached.
@@ -1531,6 +1640,8 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                 tools.append(browser_bridge.BROWSER_TAB_TOOL)
             if settings.get_settings().get("computer_use_enabled", False):
                 tools.append(computer_use.COMPUTER_USE_TOOL)
+            if cowork_escalation_on:
+                tools.append(DELEGATE_COWORK_TOOL)
     if extra_tools:
         existing_names = {
             t["function"]["name"]
@@ -1649,6 +1760,56 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                            f"{len(answer):,} chars"}
 
     subagent_runner = _run_subagent if subagents else None
+    cowork_escalated = False
+
+    async def _start_cowork(delegated_goal: str, reason: str) -> dict:
+        nonlocal cowork_escalated
+        if cowork_escalated:
+            return {"ok": False,
+                    "result": "ERROR: a Cowork task was already started for this turn."}
+        import uuid as _uuid
+
+        from . import cowork as _cowork
+        from . import opik_tracing as _opik
+
+        cowork_escalated = True
+        clean_goal = (delegated_goal or goal).strip()
+        cw_manual = perm_mode != "auto"
+        cw_approval = "manual" if cw_manual else "skip"
+        cw_turn_id = _uuid.uuid4().hex if cw_manual else None
+        cw_tools = background_tool_flags(gated=cw_manual)
+        prior_hist = list(history or [])
+
+        def _gen_factory():
+            return _opik.traced(
+                run_turn(
+                    clean_goal, prior_hist, active_project, model,
+                    effort=effort, provider=provider,
+                    permission_mode=("ask" if cw_manual else "auto"),
+                    turn_id=cw_turn_id, allow_cowork_escalation=False,
+                    **cw_tools,
+                ),
+                goal=clean_goal, model=model, provider=provider,
+                effort=effort, turn_id=cw_turn_id, tags=["cowork", "escalated"],
+            )
+
+        task = _cowork.manager.start(
+            clean_goal, _gen_factory, approval=cw_approval, turn_id=cw_turn_id,
+            project_id=active_project, model=model, provider=provider, effort=effort,
+        )
+        why = f" ({reason.strip()})" if (reason or "").strip() else ""
+        return {
+            "ok": True,
+            "cowork_task": {"task_id": task.id, "title": task.title, "approval": cw_approval},
+            "summary": f"{task.title} · #{task.id}",
+            "result": (
+                f"Started Cowork background task '{task.title}' (id {task.id}){why} and "
+                "switched the UI to Cowork. Write ONE brief sentence acknowledging the "
+                "handoff to Cowork and finish this Chat turn."
+            ),
+        }
+
+    cowork_runner = _start_cowork if cowork_escalation_on else None
 
     # ---- Main tool-calling loop (streamed) ----
     final_text = None
@@ -2011,7 +2172,8 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                 try:
                     out = await _run_one_tool(n, a, i, active_project, goal, top_k,
                                               artifact_store, subagent=subagent_runner,
-                                              emit=_emit, ws=ws)
+                                              emit=_emit, ws=ws,
+                                              cowork_starter=cowork_runner)
                 except BaseException as e:  # noqa: BLE001 - convert to a tool failure, never hang
                     out = {"id": i, "name": n, "ok": False, "error": str(e)[:300],
                            "result": f"ERROR: {n} crashed: {str(e)[:200]}"}
@@ -2029,6 +2191,9 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                         outcomes.append(out)
                         for ev in _completion_events(out, streamed):
                             yield ev
+                        if out.get("cowork_task"):
+                            tools = [t for t in tools if t is not DELEGATE_COWORK_TOOL]
+                            allowed_tool_names.discard("delegate_to_cowork")
                         _hk_post = await _hooks.run(
                             "PostToolUse",
                             {"tool_name": out.get("name"),

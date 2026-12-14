@@ -103,4 +103,9 @@ describe("CoworkPanel review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(p.onResolveApproval).toHaveBeenCalledWith("turn-123", "c1", "approve");
   });
+
+  it("hides the approval prompt immediately once its turnId:toolCallId is marked resolved", () => {
+    panel({ selected: detail, resolvedApprovalIds: ["turn-123:c1"] });
+    expect(screen.queryByRole("alertdialog", { name: "Approval required" })).toBeNull();
+  });
 });

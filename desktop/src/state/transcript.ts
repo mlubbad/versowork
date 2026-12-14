@@ -394,22 +394,32 @@ export function applyEvent(prev: TranscriptState, ev: AgentEvent): TranscriptSta
       return state;
     }
 
-    case "tool_result":
+    case "tool_result": {
       // Clear any optimistically-planted error (e.g. a declined exit_plan_mode
-      // resolves as a successful "kept planning" result, not an error).
-      return updateTool(state, assistant, ev.id, (t) => ({ ...t, status: "done", summary: ev.summary, error: undefined }));
+      // resolves as a successful "kept planning" result, not an error), and clear any
+      // replayed pendingApproval for this tool call (Cowork replays stored events).
+      const next = updateTool(state, assistant, ev.id, (t) => ({ ...t, status: "done", summary: ev.summary, error: undefined }));
+      return state.pendingApproval?.toolCallId === ev.id ? { ...next, pendingApproval: null } : next;
+    }
 
-    case "tool_error":
-      return updateTool(state, assistant, ev.id, (t) => ({ ...t, status: "error", error: ev.text }));
+    case "tool_error": {
+      const next = updateTool(state, assistant, ev.id, (t) => ({ ...t, status: "error", error: ev.text }));
+      return state.pendingApproval?.toolCallId === ev.id ? { ...next, pendingApproval: null } : next;
+    }
 
-    case "tool_output_delta":
+    case "tool_output_delta": {
       // Append live stdout/stderr to the tool card's running log (streams as it prints).
-      return updateTool(state, assistant, ev.id, (t) => ({ ...t, output: (t.output ?? "") + ev.text }));
+      const next = updateTool(state, assistant, ev.id, (t) => ({ ...t, output: (t.output ?? "") + ev.text }));
+      return state.pendingApproval?.toolCallId === ev.id ? { ...next, pendingApproval: null } : next;
+    }
 
     case "auth_url":
       // The `authenticate` tool surfaced a sign-in URL — record it on the tool card so
       // the UI shows an "open sign-in" affordance (the app also opens it automatically).
       return updateTool(state, assistant, ev.id, (t) => ({ ...t, authUrl: ev.url }));
+
+    case "cowork_started":
+      return state;
 
     case "files":
       return updateTool(state, assistant, ev.id, (t) => ({ ...t, files: ev.items, filesProject: ev.project }));

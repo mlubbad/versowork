@@ -25,6 +25,7 @@ from . import tenancy
 SAFE_TOOLS = frozenset({
     "search_schema", "search_project_knowledge", "search_past_chats", "web_search",
     "deep_research", "web_fetch", "memory", "browser_tab", "computer_use",
+    "delegate_to_cowork",
 })
 # Builtins that run code, touch the filesystem, or hit a database → always sensitive.
 # `authenticate` runs a host login CLI (opens a browser for OAuth consent).

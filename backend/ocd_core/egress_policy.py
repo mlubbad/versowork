@@ -19,6 +19,7 @@ control, not a full egress allowlist.
 """
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 # Tools whose destination is agent-controlled and therefore domain-gated. Only
@@ -29,13 +30,11 @@ _GATED_TOOLS = {"web_fetch"}
 # real project id (which is always a non-empty user/db string).
 _NO_PROJECT = "\x00__no_project__"
 
+_GOAL_URL_RE = re.compile(r"https?://[^\s<>'\"`)\]]+", re.IGNORECASE)
 
-def outbound_host(tool_name: str, args: dict | None) -> str | None:
-    """The hostname a gated tool call would contact, or ``None`` when this call
-    isn't domain-gated (not a gated tool, or no parseable host in its args)."""
-    if tool_name not in _GATED_TOOLS or not isinstance(args, dict):
-        return None
-    url = (args.get("url") or "").strip()
+
+def _normalize_host(raw_url: str) -> str | None:
+    url = (raw_url or "").strip().rstrip(".,;:!?")
     if not url:
         return None
     try:
@@ -45,6 +44,40 @@ def outbound_host(tool_name: str, args: dict | None) -> str | None:
     if not host:
         return None
     return host.lower().rstrip(".")
+
+
+def host_siblings(host: str) -> set[str]:
+    """Pair apex <-> www.<apex> so approving ``www.kaggle.com`` also covers
+    ``kaggle.com`` (and vice-versa) without over-approving arbitrary subdomains."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return set()
+    out = {h}
+    if h.startswith("www."):
+        apex = h[4:]
+        if "." in apex:
+            out.add(apex)
+    elif h.count(".") == 1:
+        out.add(f"www.{h}")
+    return out
+
+
+def extract_goal_hosts(goal: str) -> set[str]:
+    """Hostnames of explicit http(s):// URLs written directly in the user's goal."""
+    hosts: set[str] = set()
+    for match in _GOAL_URL_RE.findall(goal or ""):
+        host = _normalize_host(match)
+        if host:
+            hosts |= host_siblings(host)
+    return hosts
+
+
+def outbound_host(tool_name: str, args: dict | None) -> str | None:
+    """The hostname a gated tool call would contact, or ``None`` when this call
+    isn't domain-gated (not a gated tool, or no parseable host in its args)."""
+    if tool_name not in _GATED_TOOLS or not isinstance(args, dict):
+        return None
+    return _normalize_host(args.get("url") or "")
 
 
 class EgressApprovalRegistry:
@@ -67,7 +100,14 @@ class EgressApprovalRegistry:
         return host in self._approved.get(self._key(project_key), ())
 
     def approve(self, project_key: str | None, host: str) -> None:
-        self._approved.setdefault(self._key(project_key), set()).add(host)
+        self._approved.setdefault(self._key(project_key), set()).update(host_siblings(host))
+
+    def seed_goal_hosts(self, project_key: str | None, goal: str) -> set[str]:
+        """Pre-approve hostnames of explicit http(s):// URLs typed by the user in `goal`."""
+        hosts = extract_goal_hosts(goal)
+        if hosts:
+            self._approved.setdefault(self._key(project_key), set()).update(hosts)
+        return hosts
 
     def approved_hosts(self, project_key: str | None) -> set[str]:
         """A snapshot copy of the project's approved hosts -- passed into

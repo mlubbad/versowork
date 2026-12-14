@@ -744,3 +744,36 @@ describe("workspaceId is stamped on the assistant message at turn creation", () 
     expect(assistant(s).checkpointTurnId).toBe("t1");
   });
 });
+
+describe("SKY-1171 Cowork approval replay & Chat web defaults", () => {
+  it("clears pendingApproval when the matching tool_result or tool_error replays, without clearing an unrelated pending call", () => {
+    let s = startTurn(initialState(), "explain https://www.kaggle.com/competitions/santa-2026/overview");
+    s = applyEvent(s, { type: "answer_open" });
+    s = applyEvent(s, {
+      type: "tool",
+      id: "c1",
+      name: "web_fetch",
+      input: "https://third-party.example",
+      label_running: "Fetching page",
+      label_done: "Fetched page",
+      icon: "link",
+    });
+    s = applyEvent(s, {
+      type: "approval_required",
+      turn_id: "t1",
+      id: "c1",
+      name: "web_fetch",
+      input: "https://third-party.example",
+    });
+    expect(s.pendingApproval?.toolCallId).toBe("c1");
+
+    // An unrelated parallel tool finishing must NOT prematurely dismiss c1's approval prompt.
+    s = applyEvent(s, { type: "tool_result", id: "c-other", name: "web_search", summary: "4 hits" });
+    expect(s.pendingApproval?.toolCallId).toBe("c1");
+
+    // Once c1 itself finishes (tool_result), pendingApproval MUST clear so Cowork's 2s
+    // replayEvents() poll does not keep re-showing the approval banner for the whole task.
+    s = applyEvent(s, { type: "tool_result", id: "c1", name: "web_fetch", summary: "Fetched" });
+    expect(s.pendingApproval).toBeNull();
+  });
+});

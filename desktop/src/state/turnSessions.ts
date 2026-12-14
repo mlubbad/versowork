@@ -237,11 +237,24 @@ function finishTurn(key: string): void {
   onTurnEndHandler?.({ key: s.key, pid: s.pid, messages: s.state.messages });
 }
 
+export const COWORK_STARTED_EVENT = "versowork:cowork-started";
+const EXPLICIT_HTTP_URL_RE = /\bhttps?:\/\/\S+/i;
+
 function launch(key: string, goal: string, history: ReturnType<typeof buildHistory>, base: BaseTurnRequest,
                 images?: string[]): void {
   const s = sessions.get(key);
   if (!s) return;
-  const req: AgentTurnRequest = { ...base, goal, history, ...(images?.length ? { images } : {}) };
+  const hasExplicitUrl = EXPLICIT_HTTP_URL_RE.test(goal);
+  const nextOptions = hasExplicitUrl
+    ? { ...(base.options ?? {}), web_fetch: true }
+    : base.options;
+  const req: AgentTurnRequest = {
+    ...base,
+    ...(nextOptions ? { options: nextOptions } : {}),
+    goal,
+    history,
+    ...(images?.length ? { images } : {}),
+  };
   s.busy = true;
   touched(key);
   s.ctrl = streamImpl(
@@ -256,6 +269,16 @@ function launch(key: string, goal: string, history: ReturnType<typeof buildHisto
         if (sess && !sess.openedAuth.has(ev.id)) {
           sess.openedAuth.add(ev.id);
           void openExternal(ev.url);
+        }
+      }
+      if (ev.type === "cowork_started") {
+        const sess = sessions.get(key);
+        const guardKey = `cowork:${ev.id}:${ev.task_id}`;
+        if (sess && !sess.openedAuth.has(guardKey)) {
+          sess.openedAuth.add(guardKey);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent(COWORK_STARTED_EVENT, { detail: ev }));
+          }
         }
       }
       if (ev.type === "done" || ev.type === "error") finishTurn(key);

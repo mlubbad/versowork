@@ -28,6 +28,7 @@ class AgentOptions(BaseModel):
     memory: bool = False
     artifacts: bool = True
     subagents: bool = False
+    allow_cowork_escalation: bool = False
 
 
 # Image attachments: bounded so one request can't blow the backend or the provider.

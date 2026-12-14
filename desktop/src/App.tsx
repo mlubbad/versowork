@@ -44,6 +44,7 @@ import { useCode } from "./state/useCode";
 import { useCowork } from "./state/useCowork";
 import { useConnectors } from "./state/useConnectors";
 import { BACKEND_ONLINE_EVENT } from "./state/useBackendHealth";
+import { COWORK_STARTED_EVENT } from "./state/turnSessions";
 import { useBranchFamily } from "./state/useBranchFamily";
 import { useConversations } from "./state/useConversations";
 import { useKeyboard } from "./state/useKeyboard";
@@ -165,10 +166,12 @@ export default function App() {
       // file + shell + subagent tools over the workspace.
       options: {
         web_search: active.webSearch,
+        web_fetch: view !== "chat" || active.webSearch,
         research: active.research,
         // Code execution can be turned on per-chat from the + menu; the Code tab also
         // brings the file + shell + subagent tools over the workspace.
         code_exec: active.codeExec || view === "code",
+        allow_cowork_escalation: view === "chat",
         ...(view === "code" ? { text_editor: true, bash: true, subagents: true } : {}),
       },
     }),
@@ -364,6 +367,23 @@ export default function App() {
     setProjectsScreen(false);
     setView(v);
   }, []);
+
+  // Implicit Chat -> Cowork escalation (`delegate_to_cowork` tool): switch seamlessly to
+  // Cowork and open the newly started task as soon as the backend emits `cowork_started`.
+  const coworkRefresh = cowork.refresh;
+  const coworkOpen = cowork.open;
+  useEffect(() => {
+    const onCoworkStarted = (e: Event) => {
+      const detail = (e as CustomEvent<{ task_id?: string }>).detail;
+      const taskId = detail?.task_id;
+      if (!taskId) return;
+      setProjectsScreen(false);
+      setView("cowork");
+      void coworkRefresh().then(() => coworkOpen(taskId));
+    };
+    window.addEventListener(COWORK_STARTED_EVENT, onCoworkStarted);
+    return () => window.removeEventListener(COWORK_STARTED_EVENT, onCoworkStarted);
+  }, [coworkRefresh, coworkOpen]);
 
   useKeyboard({
     // Escape closes the topmost open layer first; stopping generation comes after
@@ -721,6 +741,7 @@ export default function App() {
             tasks={cowork.tasks}
             selected={cowork.selected}
             err={cowork.err}
+            resolvedApprovalIds={cowork.resolvedApprovalIds}
             sched={{ items: sched.items, err: sched.err, add: sched.add, remove: sched.remove, toggle: sched.toggle }}
             projectName={proj.active ? activeProjectName : "General"}
             onStart={cowork.start}

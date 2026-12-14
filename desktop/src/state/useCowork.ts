@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  ApiError,
   cowork as coworkApi,
   type CoworkDetail,
   type CoworkTask,
@@ -24,6 +25,7 @@ export function useCowork(config: CoworkConfig, active: boolean) {
   const [tasks, setTasks] = useState<CoworkTask[]>([]);
   const [selected, setSelected] = useState<CoworkDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [resolvedApprovalIds, setResolvedApprovalIds] = useState<string[]>([]);
   const selectedId = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -92,13 +94,22 @@ export function useCowork(config: CoworkConfig, active: boolean) {
   }, [refresh]);
 
   // Resolve a Manual-mode task's pending approval prompt (it runs with a turn_id, so
-  // the shared permission endpoint applies) and immediately refresh so the task resumes.
+  // the shared permission endpoint applies) and immediately dismiss + refresh so the
+  // banner never lingers or flashes back while the approved tool is still executing.
   const resolveApproval = useCallback(
     async (turnId: string, toolCallId: string, decision: "approve" | "decline") => {
+      const key = `${turnId}:${toolCallId}`;
+      setResolvedApprovalIds((prev) => (prev.includes(key) ? prev : [...prev, key]));
       try {
         await replyPermission(turnId, toolCallId, decision);
         await refresh();
       } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          // Already resolved server-side — keep the banner dismissed cleanly.
+          await refresh();
+          return;
+        }
+        setResolvedApprovalIds((prev) => prev.filter((k) => k !== key));
         setErr(formatApiError(e));
       }
     },
@@ -132,5 +143,5 @@ export function useCowork(config: CoworkConfig, active: boolean) {
     [refresh],
   );
 
-  return { tasks, selected, err, refresh, start, open, close, cancel, clear, resolveApproval };
+  return { tasks, selected, err, resolvedApprovalIds, refresh, start, open, close, cancel, clear, resolveApproval };
 }

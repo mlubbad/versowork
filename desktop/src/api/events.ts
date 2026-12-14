@@ -26,6 +26,9 @@ export type AgentEvent =
   // A sign-in URL from the `authenticate` tool — the client opens it in a browser
   // so the user can consent; the tool blocks until they finish.
   | { type: "auth_url"; id: string; provider: string; url: string }
+  // Implicit Chat -> Cowork escalation (`delegate_to_cowork` tool): tells the desktop
+  // shell to switch into Cowork and open the newly started background task.
+  | { type: "cowork_started"; id: string; task_id: string; title: string; approval: string }
   // Files a code_execution run produced (saved in the workspace, downloadable).
   | { type: "files"; id: string; project: string; items: ProducedFile[] }
   | {
@@ -77,6 +80,7 @@ export interface PlanItem {
   id: number;
   subject: string;
   status: string;
+  depends_on?: number[];
 }
 
 export interface Usage {
