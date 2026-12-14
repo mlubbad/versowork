@@ -1,6 +1,6 @@
 cask "versowork" do
-  version "0.2.3"
-  sha256 "98b9ebb1a81cbbb3f51c8ed8d3d601539da22bb10b7cdfd3b6b228262f662f95"
+  version "0.2.4"
+  sha256 "1f52ba2baa16956618c400104a483727c6264fb6d9aeba94383917fc4cca6183"
 
   url "https://github.com/mlubbad/versowork/releases/download/v#{version}/VersoWork_#{version}_aarch64.dmg"
   name "VersoWork"
