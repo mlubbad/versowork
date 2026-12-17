@@ -11,6 +11,12 @@ import {
   previewFileWithAcceptedHunks,
   type useCodeWorkspace,
 } from "../state/useCodeWorkspace";
+import {
+  CompareSolutionsView,
+  type CoworkBridgeProps,
+  ParallelAgentsInboxView,
+  WorktreeGitDrawer,
+} from "./CodePhase2Views";
 import { Icon } from "./Icon";
 
 export type CodeWorkspaceController = ReturnType<typeof useCodeWorkspace>;
@@ -20,19 +26,41 @@ function repoBaseName(root: string): string {
   return norm.split("/").pop() || root;
 }
 
+function renderBidiFilename(name: string) {
+  const dot = name.lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) {
+    return (
+      <span className="vw-tree-name" dir="ltr">
+        <bdi>{name.slice(0, dot)}</bdi>
+        <bdi>{name.slice(dot)}</bdi>
+      </span>
+    );
+  }
+  return (
+    <span className="vw-tree-name">
+      <bdi>{name}</bdi>
+    </span>
+  );
+}
+
 export function CodeWorkspace({
   ctrl,
   workspace,
   dark,
   modelLabel,
+  providerLabel = "",
+  cowork,
 }: {
   ctrl: CodeWorkspaceController;
   workspace: { id: string; root: string } | null;
   dark: boolean;
   modelLabel: string;
+  providerLabel?: string;
+  cowork?: CoworkBridgeProps;
 }) {
   const [repoInput, setRepoInput] = useState("");
   const [treeFilter, setTreeFilter] = useState("");
+  const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
 
   // Global Cmd/Ctrl+P inside Code workspace
   useEffect(() => {
@@ -103,6 +131,24 @@ export function CodeWorkspace({
               </div>
               <button
                 type="button"
+                className={`vw-bar-btn ${worktreeDrawerOpen || ctrl.activeWorktree ? "active" : ""}`}
+                onClick={() => setWorktreeDrawerOpen((v) => !v)}
+                data-testid="toggle-worktree-drawer-btn"
+              >
+                <Icon name="branch" size={13} />
+                <span>
+                  {ctrl.activeWorktree ? (
+                    <bdi className="vw-bidi-ltr">{ctrl.activeWorktree.branch}</bdi>
+                  ) : (
+                    "Worktrees"
+                  )}
+                </span>
+                {ctrl.worktrees.length > 0 && (
+                  <span className="vw-count-tag">{ctrl.worktrees.length}</span>
+                )}
+              </button>
+              <button
+                type="button"
                 className="vw-bar-btn"
                 onClick={() => ctrl.setQuickOpenVisible(true)}
                 aria-label="Quick open file"
@@ -133,6 +179,30 @@ export function CodeWorkspace({
                     <span className="vw-count-tag" data-testid="pending-proposals-count">
                       {ctrl.pendingProposalsCount}
                     </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ctrl.centerMode === "compare"}
+                  className={`vw-seg-btn ${ctrl.centerMode === "compare" ? "active" : ""}`}
+                  onClick={() => ctrl.setCenterMode("compare")}
+                  data-testid="tab-compare-btn"
+                >
+                  Compare
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ctrl.centerMode === "agents"}
+                  className={`vw-seg-btn ${ctrl.centerMode === "agents" ? "active" : ""}`}
+                  onClick={() => ctrl.setCenterMode("agents")}
+                  data-testid="tab-agents-btn"
+                >
+                  Agents
+                  {(ctrl.externalRuns.some((r) => r.status === "running") ||
+                    (cowork?.tasks ?? []).some((t) => t.status === "running")) && (
+                    <span className="vw-status-dot running" aria-hidden="true" />
                   )}
                 </button>
               </div>
@@ -207,6 +277,10 @@ export function CodeWorkspace({
         </div>
       )}
 
+      {workspace && worktreeDrawerOpen && (
+        <WorktreeGitDrawer ctrl={ctrl} onClose={() => setWorktreeDrawerOpen(false)} />
+      )}
+
       {!workspace ? (
         <div className="vw-open-stage">
           <div className="vw-open-card">
@@ -261,44 +335,46 @@ export function CodeWorkspace({
         </div>
       ) : (
         <div className="vw-code-body">
-          {/* Left file explorer */}
-          <aside className="vw-explorer" aria-label="Workspace files">
-            <div className="vw-explorer-head">
-              <input
-                type="text"
-                className="vw-tree-filter"
-                aria-label="Filter files"
-                placeholder="Filter files"
-                value={treeFilter}
-                onChange={(e) => setTreeFilter(e.target.value)}
-              />
-              <button
-                type="button"
-                className="vw-subtle-btn"
-                title="Refresh files"
-                aria-label="Refresh files"
-                onClick={() => void ctrl.refreshWorkspace()}
-              >
-                <Icon name="retry" size={13} />
-              </button>
-            </div>
-            <div className="vw-explorer-tree">
-              {ctrl.tree.length === 0 ? (
-                <div className="vw-empty-note">No files in workspace</div>
-              ) : (
-                ctrl.tree.map((node) => (
-                  <ExplorerNode
-                    key={node.path}
-                    node={node}
-                    depth={0}
-                    filter={treeFilter.trim().toLowerCase()}
-                    selectedPath={ctrl.activePath}
-                    onOpen={(p) => void ctrl.openFile(p)}
-                  />
-                ))
-              )}
-            </div>
-          </aside>
+          {/* Left file explorer (auto-hidden in full-width Compare & Agents orchestration views) */}
+          {(ctrl.centerMode === "editor" || ctrl.centerMode === "review") && (
+            <aside className="vw-explorer" aria-label="Workspace files">
+              <div className="vw-explorer-head">
+                <input
+                  type="text"
+                  className="vw-tree-filter"
+                  aria-label="Filter files"
+                  placeholder="Filter files"
+                  value={treeFilter}
+                  onChange={(e) => setTreeFilter(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="vw-subtle-btn"
+                  title="Refresh files"
+                  aria-label="Refresh files"
+                  onClick={() => void ctrl.refreshWorkspace()}
+                >
+                  <Icon name="retry" size={13} />
+                </button>
+              </div>
+              <div className="vw-explorer-tree">
+                {ctrl.tree.length === 0 ? (
+                  <div className="vw-empty-note">No files in workspace</div>
+                ) : (
+                  ctrl.tree.map((node) => (
+                    <ExplorerNode
+                      key={node.path}
+                      node={node}
+                      depth={0}
+                      filter={treeFilter.trim().toLowerCase()}
+                      selectedPath={ctrl.activePath}
+                      onOpen={(p) => void ctrl.openFile(p)}
+                    />
+                  ))
+                )}
+              </div>
+            </aside>
+          )}
 
           {/* Center Editor / Diff Review + Bottom Test Runner */}
           <div className="vw-stage-col">
@@ -436,7 +512,7 @@ export function CodeWorkspace({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : ctrl.centerMode === "review" ? (
               /* Multi-file & Per-Hunk Patch Review Center */
               <div className="vw-review-pane" data-testid="patch-review-center">
                 {!ctrl.activeProposal ? (
@@ -631,6 +707,14 @@ export function CodeWorkspace({
                   </>
                 )}
               </div>
+            ) : ctrl.centerMode === "compare" ? (
+              <CompareSolutionsView
+                ctrl={ctrl}
+                defaultProvider={providerLabel}
+                defaultModel={modelLabel}
+              />
+            ) : (
+              <ParallelAgentsInboxView ctrl={ctrl} cowork={cowork} />
             )}
 
             {/* Scoped Test Runner Drawer */}
@@ -822,7 +906,7 @@ function ExplorerNode({
       onClick={() => onOpen(node.path)}
     >
       <Icon name={isProtected ? "shield" : "file"} size={13} />
-      <span className="vw-tree-name">{node.name}</span>
+      {renderBidiFilename(node.name)}
     </button>
   );
 }

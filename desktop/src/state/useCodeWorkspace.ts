@@ -10,13 +10,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
+  type ArenaContenderInput,
+  type ArenaRun,
+  type ExternalCliHarness,
+  type ExternalCliRun,
   type ExtractedContextSelection,
   type ModelCodingCapabilities,
   restoreCheckpoint,
+  type SessionWorktree,
   type WorkspaceInfo,
   type WorkspaceSearchMatch,
   workspaces,
   type WorkspaceTestRun,
+  type WorktreePreflight,
 } from "../api/client";
 import type { PatchHunk, PatchProposal, PatchProposalFile } from "../api/events";
 import {
@@ -131,8 +137,19 @@ export function useCodeWorkspace({
   const [activeProposalId, setActiveProposalId] = useState<string | null>(null);
   const [reviewFilePath, setReviewFilePath] = useState<string | null>(null);
   const [acceptedHunks, setAcceptedHunks] = useState<Record<string, boolean>>({});
-  const [centerMode, setCenterMode] = useState<"editor" | "review">("editor");
+  const [centerMode, setCenterMode] = useState<"editor" | "review" | "compare" | "agents">("editor");
   const [inlineDiff, setInlineDiff] = useState(false);
+
+  // Phase 2 (SKY-1178): Persistent Session Worktrees, External CLI Harnesses & 2-Model Arena
+  const [baseWorkspaceBySession, setBaseWorkspaceBySession] = useState<
+    Record<string, WorkspaceInfo | null>
+  >({});
+  const [worktrees, setWorktrees] = useState<SessionWorktree[]>([]);
+  const [worktreePreflights, setWorktreePreflights] = useState<Record<string, WorktreePreflight>>({});
+  const [externalHarnesses, setExternalHarnesses] = useState<ExternalCliHarness[]>([]);
+  const [externalRuns, setExternalRuns] = useState<ExternalCliRun[]>([]);
+  const [arenas, setArenas] = useState<ArenaRun[]>([]);
+  const [activeArenaId, setActiveArenaId] = useState<string | null>(null);
 
   const [quickOpenVisible, setQuickOpenVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -193,13 +210,19 @@ export function useCodeWorkspace({
     };
   }, [active, model, provider]);
 
-  // Refresh workspace file tree and proposals
+  const baseWorkspace = baseWorkspaceBySession[sessionKey] ?? null;
+  const parentWid = baseWorkspace?.id ?? wid;
+
+  // Refresh workspace file tree, proposals, worktrees, external CLI runs & arenas
   const refreshWorkspace = useCallback(async () => {
     if (!active || !wid) {
       if (!wid) {
         setTree([]);
         setFlatPaths([]);
         setProposals([]);
+        setWorktrees([]);
+        setExternalRuns([]);
+        setArenas([]);
       }
       return;
     }
@@ -211,10 +234,24 @@ export function useCodeWorkspace({
       setTree(buildTree(tRes.entries));
       setFlatPaths(tRes.entries.filter((e) => e.type === "file").map((e) => e.path));
       setProposals(pRes.proposals);
+      if (parentWid) {
+        void Promise.all([
+          workspaces.listWorktrees(parentWid).catch(() => ({ worktrees: [] as SessionWorktree[] })),
+          workspaces.listExternalHarnesses(parentWid).catch(() => ({ harnesses: [] as ExternalCliHarness[] })),
+          workspaces.listExternalRuns(parentWid).catch(() => ({ runs: [] as ExternalCliRun[] })),
+          workspaces.listArenas(parentWid).catch(() => ({ arenas: [] as ArenaRun[] })),
+        ]).then(([wtRes, hRes, rRes, aRes]) => {
+          setWorktrees(wtRes.worktrees);
+          setExternalHarnesses(hRes.harnesses);
+          setExternalRuns(rRes.runs);
+          setArenas(aRes.arenas);
+          setActiveArenaId((cur) => cur ?? aRes.arenas[0]?.id ?? null);
+        });
+      }
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
     }
-  }, [active, wid]);
+  }, [active, wid, parentWid]);
 
   useEffect(() => {
     void refreshWorkspace();
@@ -801,6 +838,375 @@ export function useCodeWorkspace({
     }
   }, [wid, testRun]);
 
+  // --- Phase 2 (SKY-1178): Persistent Session Worktrees & Hook-Safe Git/PR ---
+
+  const activeWorktree = useMemo(
+    () => worktrees.find((w) => w.worktree_workspace_id === wid) ?? null,
+    [worktrees, wid],
+  );
+
+  const stageIncomingProposal = useCallback((prop: PatchProposal) => {
+    seenProposalIdsRef.current.add(prop.id);
+    setProposals((prev) => [prop, ...prev.filter((p) => p.id !== prop.id)]);
+    setActiveProposalId(prop.id);
+    setReviewFilePath(prop.files[0]?.path ?? null);
+    setAcceptedHunks((prev) => {
+      const next = { ...prev };
+      for (const f of prop.files) {
+        for (const h of f.hunks) {
+          next[h.id] = !h.stale;
+        }
+      }
+      return next;
+    });
+    setCenterMode("review");
+  }, []);
+
+  const createIsolatedWorktree = useCallback(
+    async (label?: string, switchInto = true) => {
+      const targetWid = parentWid ?? wid;
+      if (!targetWid || !workspace) return null;
+      try {
+        const wt = await workspaces.createWorktree(targetWid, {
+          label: label?.trim() || "session",
+          session_id: sessionKey,
+        });
+        setWorktrees((prev) => [wt, ...prev.filter((x) => x.id !== wt.id)]);
+        if (switchInto && wt.worktree_workspace_id) {
+          if (!baseWorkspace) {
+            const fullBase = recents.find((r) => r.id === workspace.id) ?? {
+              id: workspace.id,
+              root: workspace.root,
+              rules: { allow: [], deny: [], ask: [] },
+              protected: [],
+              last_used: Date.now(),
+            };
+            setBaseWorkspaceBySession((prev) => ({ ...prev, [sessionKey]: fullBase }));
+          }
+          const wtWs = await workspaces.get(wt.worktree_workspace_id);
+          onAttachWorkspace(wtWs);
+          setNotice({
+            kind: "ok",
+            text: `Switched to isolated worktree ${wt.branch} (port ${wt.port}).`,
+          });
+        } else {
+          setNotice({ kind: "ok", text: `Created isolated worktree ${wt.branch}.` });
+        }
+        return wt;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid, wid, workspace, sessionKey, baseWorkspace, recents, onAttachWorkspace],
+  );
+
+  const switchToWorktree = useCallback(
+    async (wt: SessionWorktree) => {
+      if (!wt.worktree_workspace_id || !workspace) return;
+      try {
+        if (!baseWorkspace && wt.parent_workspace_id === workspace.id) {
+          const fullBase = recents.find((r) => r.id === workspace.id) ?? {
+            id: workspace.id,
+            root: workspace.root,
+            rules: { allow: [], deny: [], ask: [] },
+            protected: [],
+            last_used: Date.now(),
+          };
+          setBaseWorkspaceBySession((prev) => ({ ...prev, [sessionKey]: fullBase }));
+        }
+        const wtWs = await workspaces.get(wt.worktree_workspace_id);
+        onAttachWorkspace(wtWs);
+        setNotice({ kind: "info", text: `Viewing worktree ${wt.branch}.` });
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [workspace, baseWorkspace, recents, sessionKey, onAttachWorkspace],
+  );
+
+  const returnToBaseWorkspace = useCallback(async () => {
+    const baseId = baseWorkspace?.id ?? activeWorktree?.parent_workspace_id;
+    if (!baseId) return;
+    try {
+      const baseWs = await workspaces.get(baseId);
+      onAttachWorkspace(baseWs);
+      setBaseWorkspaceBySession((prev) => ({ ...prev, [sessionKey]: null }));
+      setNotice({ kind: "info", text: "Returned to primary repository checkout." });
+    } catch (e) {
+      setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+    }
+  }, [baseWorkspace, activeWorktree, onAttachWorkspace, sessionKey]);
+
+  const runWorktreePreflight = useCallback(
+    async (wtId: string) => {
+      if (!parentWid) return null;
+      try {
+        const pf = await workspaces.preflightWorktree(parentWid, wtId);
+        setWorktreePreflights((prev) => ({ ...prev, [wtId]: pf }));
+        return pf;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid],
+  );
+
+  const commitSessionWorktree = useCallback(
+    async (wtId: string, message: string) => {
+      if (!parentWid) return null;
+      try {
+        const res = await workspaces.commitWorktree(parentWid, wtId, message);
+        if (!res.ok) {
+          setNotice({
+            kind: "warn",
+            text: `Pre-commit hook or git blocked commit: ${res.output.slice(0, 180)}`,
+          });
+        } else {
+          setNotice({
+            kind: "ok",
+            text: `Committed ${res.committed_files?.length ?? 0} file(s) on ${res.branch ?? "worktree"} (hooks verified).`,
+          });
+        }
+        void refreshWorkspace();
+        void runWorktreePreflight(wtId);
+        return res;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid, refreshWorkspace, runWorktreePreflight],
+  );
+
+  const integrateSessionWorktree = useCallback(
+    async (
+      wtId: string,
+      mode: "proposal" | "merge" | "pr",
+      opts?: { title?: string; body?: string; draft?: boolean },
+    ) => {
+      if (!parentWid) return null;
+      try {
+        const res = await workspaces.integrateWorktree(parentWid, wtId, {
+          mode,
+          title: opts?.title,
+          body: opts?.body,
+          draft: opts?.draft,
+        });
+        if (mode === "proposal" && res.proposal) {
+          if (activeWorktree) {
+            await returnToBaseWorkspace();
+          }
+          stageIncomingProposal(res.proposal);
+          setNotice({ kind: "ok", text: "Staged worktree changes in Per-Hunk Review." });
+        } else if (mode === "merge") {
+          setNotice({
+            kind: "ok",
+            text: `Merged ${res.branch} cleanly into base branch (${res.merged_commit?.slice(0, 7) ?? "ok"}).`,
+          });
+          void refreshWorkspace();
+        } else if (mode === "pr") {
+          setNotice({ kind: "ok", text: `Pull Request created: ${res.pr_url || res.branch}` });
+        }
+        return res;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          setNotice({
+            kind: "warn",
+            text: "3-way merge conflict predicted against base branch. Stage as Proposal to review hunks.",
+          });
+        } else {
+          setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        }
+        return null;
+      }
+    },
+    [parentWid, activeWorktree, returnToBaseWorkspace, stageIncomingProposal, refreshWorkspace],
+  );
+
+  const removeSessionWorktree = useCallback(
+    async (wtId: string, force = false) => {
+      if (!parentWid) return false;
+      try {
+        if (activeWorktree?.id === wtId) {
+          await returnToBaseWorkspace();
+        }
+        await workspaces.removeWorktree(parentWid, wtId, force);
+        setWorktrees((prev) => prev.filter((w) => w.id !== wtId));
+        setNotice({ kind: "info", text: "Removed isolated worktree cleanly." });
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          setNotice({
+            kind: "warn",
+            text: "4-Gate preflight blocked removal (uncommitted or unmerged work). Commit/merge first or discard explicitly.",
+          });
+          void runWorktreePreflight(wtId);
+        } else {
+          setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        }
+        return false;
+      }
+    },
+    [parentWid, activeWorktree, returnToBaseWorkspace, runWorktreePreflight],
+  );
+
+  // --- Phase 2 (SKY-1178): Sandboxed External CLI Harness Adapter ---
+
+  const startExternalCli = useCallback(
+    async (harnessId: string, goal: string) => {
+      const targetWid = parentWid ?? wid;
+      if (!targetWid || !goal.trim()) return null;
+      const selCtx = formatPromptWithAttachedContext("", attachedBySession[sessionKey] ?? []).trim();
+      try {
+        const run = await workspaces.startExternalRun(targetWid, {
+          harness_id: harnessId,
+          goal: goal.trim(),
+          selection_context: selCtx,
+        });
+        setExternalRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
+        setNotice({ kind: "info", text: `Started ${run.harness_label} in isolated worktree.` });
+        return run;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid, wid, attachedBySession, sessionKey],
+  );
+
+  const cancelExternalCli = useCallback(
+    async (runId: string) => {
+      const targetWid = parentWid ?? wid;
+      if (!targetWid) return;
+      try {
+        const updated = await workspaces.cancelExternalRun(targetWid, runId);
+        setExternalRuns((prev) => prev.map((r) => (r.id === runId ? updated : r)));
+        setNotice({ kind: "info", text: "Cancelled external CLI process group." });
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [parentWid, wid],
+  );
+
+  // Poll running External CLI runs and auto-surface staged Per-Hunk Proposals
+  useEffect(() => {
+    const targetWid = parentWid ?? wid;
+    const runningIds = externalRuns.filter((r) => r.status === "running").map((r) => r.id);
+    if (!targetWid || runningIds.length === 0) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      for (const rid of runningIds) {
+        void workspaces
+          .getExternalRun(targetWid, rid)
+          .then((latest) => {
+            if (cancelled) return;
+            setExternalRuns((prev) => prev.map((r) => (r.id === rid ? latest : r)));
+            if (latest.status === "succeeded" && latest.proposal && !seenProposalIdsRef.current.has(latest.proposal.id)) {
+              stageIncomingProposal(latest.proposal);
+              setNotice({
+                kind: "ok",
+                text: `${latest.harness_label} staged ${latest.stats.changed_files} file(s) for hunk review.`,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [parentWid, wid, externalRuns, stageIncomingProposal]);
+
+  // --- Phase 2 (SKY-1178): 2-Contender Compare Solutions Arena ---
+
+  const activeArena = useMemo<ArenaRun | null>(
+    () => arenas.find((a) => a.id === activeArenaId) ?? arenas[0] ?? null,
+    [arenas, activeArenaId],
+  );
+
+  const startCompareArena = useCallback(
+    async (body: {
+      goal: string;
+      contenders: ArenaContenderInput[];
+      testCommand?: string;
+    }) => {
+      const targetWid = parentWid ?? wid;
+      if (!targetWid || !body.goal.trim()) return null;
+      const selCtx = formatPromptWithAttachedContext("", attachedBySession[sessionKey] ?? []).trim();
+      try {
+        const run = await workspaces.startArena(targetWid, {
+          goal: body.goal.trim(),
+          contenders: body.contenders,
+          selection_context: selCtx,
+          test_command: body.testCommand?.trim() || null,
+        });
+        setArenas((prev) => [run, ...prev.filter((a) => a.id !== run.id)]);
+        setActiveArenaId(run.id);
+        setCenterMode("compare");
+        setNotice({
+          kind: "info",
+          text: "Running 2 contenders concurrently in isolated Git worktrees...",
+        });
+        return run;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid, wid, attachedBySession, sessionKey],
+  );
+
+  // Poll running Arena evaluations
+  useEffect(() => {
+    const targetWid = parentWid ?? wid;
+    const runningIds = arenas.filter((a) => a.status === "running").map((a) => a.id);
+    if (!targetWid || runningIds.length === 0) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      for (const aid of runningIds) {
+        void workspaces
+          .getArena(targetWid, aid)
+          .then((latest) => {
+            if (!cancelled) {
+              setArenas((prev) => prev.map((a) => (a.id === aid ? latest : a)));
+            }
+          })
+          .catch(() => {});
+      }
+    }, 550);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [parentWid, wid, arenas]);
+
+  const adoptArenaSolution = useCallback(
+    async (arenaId: string, contenderId: string) => {
+      const targetWid = parentWid ?? wid;
+      if (!targetWid) return null;
+      try {
+        const res = await workspaces.adoptArenaContender(targetWid, arenaId, contenderId);
+        if (activeWorktree) {
+          await returnToBaseWorkspace();
+        }
+        stageIncomingProposal(res.proposal);
+        setNotice({
+          kind: "ok",
+          text: "Staged chosen solution in Review Center for per-hunk inspection.",
+        });
+        return res.proposal;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [parentWid, wid, activeWorktree, returnToBaseWorkspace, stageIncomingProposal],
+  );
+
   // Transparent live activity status (waiting on provider vs tool vs tests)
   const liveStatus = useMemo(() => {
     if (testRun?.status === "running") {
@@ -883,6 +1289,27 @@ export function useCodeWorkspace({
     testRun,
     startTestRun,
     cancelActiveTestRun,
+    baseWorkspace,
+    worktrees,
+    activeWorktree,
+    worktreePreflights,
+    createIsolatedWorktree,
+    switchToWorktree,
+    returnToBaseWorkspace,
+    runWorktreePreflight,
+    commitSessionWorktree,
+    integrateSessionWorktree,
+    removeSessionWorktree,
+    externalHarnesses,
+    externalRuns,
+    startExternalCli,
+    cancelExternalCli,
+    arenas,
+    activeArena,
+    setActiveArenaId,
+    startCompareArena,
+    adoptArenaSolution,
+    stageIncomingProposal,
     modelCaps,
     liveStatus,
     notice,

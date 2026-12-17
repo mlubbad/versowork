@@ -159,6 +159,7 @@ class ExternalHarnessRunner:
         self._lock = threading.RLock()
         self._runs: dict[str, dict[str, Any]] = {}
         self._procs: dict[str, subprocess.Popen[str]] = {}
+        self._done_events: dict[str, threading.Event] = {}
 
     def start_run(
         self,
@@ -226,10 +227,10 @@ class ExternalHarnessRunner:
             "duration_ms": None,
             "cancelled": False,
         }
+        done_evt = threading.Event()
         with self._lock:
             self._runs[run_id] = record
-
-        done_evt = threading.Event()
+            self._done_events[run_id] = done_evt
 
         def _worker() -> None:
             t0 = time.time()
@@ -365,12 +366,9 @@ class ExternalHarnessRunner:
                 raise FileNotFoundError(f"External harness run not found: {run_id}")
             rec["cancelled"] = True
             proc = self._procs.get(run_id)
+            done_evt = self._done_events.get(run_id)
         if proc is not None:
             _kill_process_group(proc)
-        deadline = time.time() + 2.5
-        while time.time() < deadline:
-            cur = self.get_run(run_id, workspace_id=workspace_id)
-            if cur["status"] != "running":
-                return cur
-            time.sleep(0.05)
+        if done_evt is not None:
+            done_evt.wait(timeout=5.0)
         return self.get_run(run_id, workspace_id=workspace_id)

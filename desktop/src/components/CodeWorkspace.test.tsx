@@ -16,7 +16,7 @@ import {
 } from "../state/useCodeWorkspace";
 import { CodeContextRail, CodeWorkspace, type CodeWorkspaceController } from "./CodeWorkspace";
 
-function makeMockController(overrides: Partial<CodeWorkspaceController> = {}): CodeWorkspaceController {
+export function makeMockController(overrides: Partial<CodeWorkspaceController> = {}): CodeWorkspaceController {
   return {
     recents: [],
     tree: [
@@ -102,6 +102,36 @@ function makeMockController(overrides: Partial<CodeWorkspaceController> = {}): C
     testRun: null,
     startTestRun: vi.fn().mockResolvedValue(undefined),
     cancelActiveTestRun: vi.fn().mockResolvedValue(undefined),
+    baseWorkspace: null,
+    worktrees: [],
+    activeWorktree: null,
+    worktreePreflights: {},
+    createIsolatedWorktree: vi.fn().mockResolvedValue(null),
+    switchToWorktree: vi.fn().mockResolvedValue(undefined),
+    returnToBaseWorkspace: vi.fn().mockResolvedValue(undefined),
+    runWorktreePreflight: vi.fn().mockResolvedValue(null),
+    commitSessionWorktree: vi.fn().mockResolvedValue(null),
+    integrateSessionWorktree: vi.fn().mockResolvedValue(null),
+    removeSessionWorktree: vi.fn().mockResolvedValue(true),
+    externalHarnesses: [
+      {
+        id: "claude",
+        label: "Claude Code CLI",
+        binary: "claude",
+        available: true,
+        resolved_path: "/usr/local/bin/claude",
+        description: "Claude Code CLI",
+      },
+    ],
+    externalRuns: [],
+    startExternalCli: vi.fn().mockResolvedValue(null),
+    cancelExternalCli: vi.fn().mockResolvedValue(undefined),
+    arenas: [],
+    activeArena: null,
+    setActiveArenaId: vi.fn(),
+    startCompareArena: vi.fn().mockResolvedValue(null),
+    adoptArenaSolution: vi.fn().mockResolvedValue(null),
+    stageIncomingProposal: vi.fn(),
     modelCaps: {
       context_window: 200_000,
       max_output: 64_000,

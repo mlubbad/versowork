@@ -720,6 +720,130 @@ export interface ModelCodingCapabilities {
   embeddings: boolean;
 }
 
+export interface SessionWorktree {
+  id: string;
+  parent_workspace_id: string;
+  parent_root: string;
+  worktree_root: string;
+  worktree_workspace_id: string | null;
+  branch: string;
+  base_branch: string;
+  base_commit: string;
+  port: number;
+  label: string;
+  session_id?: string | null;
+  status: string;
+  dirty_count: number;
+  ahead_commits: number;
+  created_at: number;
+}
+
+export interface WorktreePreflight {
+  worktree_id: string;
+  branch?: string;
+  base_branch?: string;
+  exists: boolean;
+  gate1_clean: boolean;
+  dirty_files: string[];
+  gate2_vault_files: string[];
+  gate3_merged: boolean;
+  unmerged_commits: number;
+  gate4_conflict_free: boolean;
+  conflict_files: string[];
+  safe_to_remove: boolean;
+}
+
+export interface WorktreeCommitResult {
+  ok: boolean;
+  status: string;
+  commit_sha?: string;
+  committed_files?: string[];
+  exit_code?: number;
+  worktree_id: string;
+  branch?: string;
+  output: string;
+}
+
+export interface ExternalCliHarness {
+  id: string;
+  label: string;
+  binary: string;
+  available: boolean;
+  resolved_path: string | null;
+  description: string;
+}
+
+export interface DiffStats {
+  changed_files: number;
+  added_lines: number;
+  deleted_lines: number;
+  total_delta_lines: number;
+}
+
+export interface ExternalCliRun {
+  id: string;
+  workspace_id: string;
+  harness_id: string;
+  harness_label: string;
+  goal: string;
+  worktree_id: string;
+  port: number;
+  status: "running" | "succeeded" | "failed" | "cancelled" | "timeout";
+  exit_code: number | null;
+  output: string;
+  proposal_id: string | null;
+  proposal: PatchProposal | null;
+  stats: DiffStats;
+  ignored_protected_files: string[];
+  started_at: number;
+  finished_at: number | null;
+  duration_ms: number | null;
+}
+
+export interface ArenaContenderInput {
+  kind: "model" | "external_cli";
+  label?: string;
+  provider?: string | null;
+  model?: string;
+  effort?: string;
+  harness_id?: string | null;
+}
+
+export interface ArenaContenderResult {
+  id: string;
+  kind: "model" | "external_cli";
+  label: string;
+  provider?: string | null;
+  model: string;
+  effort: string;
+  harness_id?: string | null;
+  status: "running" | "succeeded" | "failed";
+  answer: string;
+  error: string | null;
+  stats: DiffStats;
+  edited_paths: string[];
+  test_passed: boolean | null;
+  test_exit_code: number | null;
+  test_output: string;
+  duration_ms: number | null;
+  merit_qualified: boolean;
+  rank: number | null;
+}
+
+export interface ArenaRun {
+  id: string;
+  workspace_id: string;
+  goal: string;
+  test_command: string;
+  status: "running" | "completed";
+  winner_id: string | null;
+  verdict: "running" | "merit_winner_selected" | "awaiting_qualified_solution";
+  contenders: ArenaContenderResult[];
+  adopted_proposal_id: string | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
 // A harness code workspace (attached folder): the registry entry the backend resolves
 // workspace_id against.
 export interface WorkspaceInfo {
@@ -831,6 +955,102 @@ export const workspaces = {
       `/providers/capabilities?${qs.toString()}`,
     );
   },
+  // Phase 2 (SKY-1178): Persistent Session Worktrees & Hook-Safe Git/PR
+  listWorktrees: (wid: string) =>
+    api.get<{ workspace_id: string; worktrees: SessionWorktree[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees`,
+    ),
+  createWorktree: (
+    wid: string,
+    body: { label?: string; session_id?: string | null; base_ref?: string | null },
+  ) =>
+    api.post<SessionWorktree>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees`,
+      body,
+    ),
+  preflightWorktree: (wid: string, wtId: string) =>
+    api.get<WorktreePreflight>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees/${encodeURIComponent(wtId)}/preflight`,
+    ),
+  commitWorktree: (wid: string, wtId: string, message: string) =>
+    api.post<WorktreeCommitResult>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees/${encodeURIComponent(wtId)}/commit`,
+      { message },
+    ),
+  integrateWorktree: (
+    wid: string,
+    wtId: string,
+    body: { mode: "proposal" | "merge" | "pr"; title?: string; body?: string; draft?: boolean },
+  ) =>
+    api.post<{
+      ok: boolean;
+      mode: "proposal" | "merge" | "pr";
+      proposal?: PatchProposal;
+      merged_commit?: string;
+      pr_url?: string;
+      branch?: string;
+    }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees/${encodeURIComponent(wtId)}/integrate`,
+      body,
+    ),
+  removeWorktree: (wid: string, wtId: string, force = false) =>
+    api.post<{ ok: boolean; worktree_id: string; status: string; backed_up_vault_files: string[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/worktrees/${encodeURIComponent(wtId)}/remove`,
+      { force },
+    ),
+  // Phase 2 (SKY-1178): Sandboxed External CLI Harness Adapter
+  listExternalHarnesses: (wid: string) =>
+    api.get<{ workspace_id: string; harnesses: ExternalCliHarness[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/external-harnesses`,
+    ),
+  listExternalRuns: (wid: string) =>
+    api.get<{ workspace_id: string; runs: ExternalCliRun[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/external-runs`,
+    ),
+  startExternalRun: (
+    wid: string,
+    body: { harness_id: string; goal: string; selection_context?: string; timeout_s?: number },
+  ) =>
+    api.post<ExternalCliRun>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/external-runs`,
+      body,
+    ),
+  getExternalRun: (wid: string, runId: string) =>
+    api.get<ExternalCliRun>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/external-runs/${encodeURIComponent(runId)}`,
+    ),
+  cancelExternalRun: (wid: string, runId: string) =>
+    api.post<ExternalCliRun>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/external-runs/${encodeURIComponent(runId)}/cancel`,
+      {},
+    ),
+  // Phase 2 (SKY-1178): 2-Contender Compare Solutions Arena
+  listArenas: (wid: string) =>
+    api.get<{ workspace_id: string; arenas: ArenaRun[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/arena`,
+    ),
+  startArena: (
+    wid: string,
+    body: {
+      goal: string;
+      contenders: ArenaContenderInput[];
+      selection_context?: string;
+      test_command?: string | null;
+    },
+  ) =>
+    api.post<ArenaRun>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/arena`,
+      body,
+    ),
+  getArena: (wid: string, arenaId: string) =>
+    api.get<ArenaRun>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/arena/${encodeURIComponent(arenaId)}`,
+    ),
+  adoptArenaContender: (wid: string, arenaId: string, contenderId: string) =>
+    api.post<{ ok: boolean; arena_id: string; contender_id: string; proposal: PatchProposal }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/arena/${encodeURIComponent(arenaId)}/adopt/${encodeURIComponent(contenderId)}`,
+      {},
+    ),
 };
 
 // Download a workspace file a code_execution run produced (a chart PNG, the merged CSV…).

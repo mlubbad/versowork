@@ -138,7 +138,7 @@ export default function App() {
   const theme = useTheme();
   const cowork = useCowork(
     { model: defaults.model, provider: defaults.provider, effort: defaults.effort, projectId: proj.active },
-    view === "cowork",
+    view === "cowork" || view === "code",
   );
   const sched = useSchedules(
     { model: defaults.model, provider: defaults.provider, effort: defaults.effort, projectId: proj.active },
@@ -851,6 +851,17 @@ export default function App() {
               workspace={workspace ? { id: workspace.id, root: workspace.root } : null}
               dark={isDarkTheme}
               modelLabel={active.model}
+              providerLabel={active.provider}
+              cowork={{
+                tasks: cowork.tasks,
+                onStart: cowork.start,
+                onCancel: cowork.cancel,
+                onResolveApproval: cowork.resolveApproval,
+                onOpenCoworkSurface: (tid) => {
+                  void cowork.open(tid);
+                  goView("cowork");
+                },
+              }}
             />
           )}
           <div className={`chat-col ${view === "code" ? "code-dock" : ""}`}>
