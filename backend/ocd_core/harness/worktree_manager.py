@@ -129,6 +129,133 @@ def _matches_vault_file(rel_posix: str) -> bool:
     return False
 
 
+def snapshot_workspace_files(
+    root: str | Path,
+    *,
+    protected_globs: list[str] | None = None,
+) -> dict[str, bytes]:
+    """Capture an in-memory map of ``{rel_posix_path: raw_bytes}`` for all non-protected
+    workspace files (excluding ``SKIP_DIRS`` and ``.git``) up to 2 MiB per file."""
+    r = Path(root).resolve()
+    globs = protected_globs if protected_globs is not None else list(DEFAULT_PROTECTED_GLOBS)
+    snap: dict[str, bytes] = {}
+    for dirpath, dirnames, filenames in os.walk(r):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d != ".git"]
+        dp = Path(dirpath)
+        for fn in filenames:
+            if fn == ".git":
+                continue
+            full = dp / fn
+            if full.is_symlink():
+                continue
+            rel = full.relative_to(r).as_posix()
+            if is_protected_path(rel, globs):
+                continue
+            try:
+                if full.stat().st_size <= 2 * 1024 * 1024:
+                    snap[rel] = full.read_bytes()
+            except OSError:
+                continue
+    return snap
+
+
+def overlay_workspace_dirty_files(
+    parent_root: str | Path,
+    worktree_root: str | Path,
+    *,
+    protected_globs: list[str] | None = None,
+) -> None:
+    """Sync uncommitted non-protected working-tree edits from ``parent_root`` into a fresh
+    ``worktree_root`` so sandboxed CLI harnesses and Arena contenders operate on the user's
+    live workspace state rather than reverting dirty uncommitted files back to ``HEAD``."""
+    p_root = Path(parent_root).resolve()
+    w_root = Path(worktree_root).resolve()
+    globs = protected_globs if protected_globs is not None else list(DEFAULT_PROTECTED_GLOBS)
+    st = _git(p_root, ["status", "--porcelain", "-uall"])
+    if st.returncode != 0:
+        return
+    for raw_ln in (st.stdout or "").splitlines():
+        if len(raw_ln) < 4:
+            continue
+        code = raw_ln[:2]
+        rel = raw_ln[3:].strip().strip('"')
+        if " -> " in rel:
+            rel = rel.split(" -> ", 1)[1].strip().strip('"')
+        if not rel or is_protected_path(rel, globs):
+            continue
+        src = (p_root / rel).resolve()
+        dst = (w_root / rel).resolve()
+        try:
+            src.relative_to(p_root)
+            dst.relative_to(w_root)
+        except ValueError:
+            continue
+        if "D" in code and not src.exists():
+            if dst.is_file():
+                dst.unlink(missing_ok=True)
+        elif src.is_file() and not src.is_symlink():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def extract_edits_from_snapshot(
+    before_snap: dict[str, bytes],
+    after_root: str | Path,
+    *,
+    protected_globs: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Compute ``ProposalStore`` edits strictly for files mutated between ``before_snap``
+    and ``after_root`` so pre-existing dirty user files that the agent never touched are
+    never reverted or included in the proposal."""
+    after_snap = snapshot_workspace_files(after_root, protected_globs=protected_globs)
+    all_paths = sorted(set(before_snap) | set(after_snap))
+    edits: list[dict[str, Any]] = []
+    added_lines = 0
+    deleted_lines = 0
+
+    for rel in all_paths:
+        b_bytes = before_snap.get(rel)
+        a_bytes = after_snap.get(rel)
+        if b_bytes == a_bytes:
+            continue
+        if b_bytes is not None and a_bytes is None:
+            try:
+                old_txt = b_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            deleted_lines += len(old_txt.splitlines())
+            edits.append({"op": "delete", "path": rel})
+        elif b_bytes is None and a_bytes is not None:
+            try:
+                new_txt = a_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            added_lines += len(new_txt.splitlines())
+            edits.append({"op": "create", "path": rel, "content": new_txt})
+        elif b_bytes is not None and a_bytes is not None:
+            try:
+                old_txt = b_bytes.decode("utf-8")
+                new_txt = a_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                a=old_txt.splitlines(), b=new_txt.splitlines(), autojunk=False
+            ).get_opcodes():
+                if tag in ("replace", "delete"):
+                    deleted_lines += i2 - i1
+                if tag in ("replace", "insert"):
+                    added_lines += j2 - j1
+            edits.append({"op": "modify", "path": rel, "content": new_txt})
+
+    stats = {
+        "changed_files": len(edits),
+        "added_lines": added_lines,
+        "deleted_lines": deleted_lines,
+        "total_delta_lines": added_lines + deleted_lines,
+    }
+    return edits, stats
+
+
 def extract_edits_between_trees(
     base_root: str | Path,
     target_root: str | Path,

@@ -9,11 +9,13 @@ NOTE (deviation from legacy bare "/workspaces"): app/routes/workspaces.py owns
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from ocd_core import config, workspace_registry
 from ocd_core.harness.checkpoints import CheckpointStore
+from ocd_core.harness.external_cli import ExternalHarnessRunner, list_external_harnesses
 from ocd_core.harness.proposals import ProposalStore, StaleProposalError
 from ocd_core.harness.test_runner import WorkspaceTestRunner
 from ocd_core.harness.workspace_fs import JailError
@@ -40,6 +42,7 @@ router = APIRouter(prefix="/harness/workspaces")
 
 _RULE_PATTERN = re.compile(r"^([a-z_][a-z0-9_]*|\*)(\(.*\))?$")
 _test_runner: WorkspaceTestRunner | None = None
+_ext_runner: ExternalHarnessRunner | None = None
 
 
 def _require_ws(wid: str) -> dict:
@@ -67,6 +70,14 @@ def _runner() -> WorkspaceTestRunner:
 
 def _wt_manager() -> WorktreeManager:
     return WorktreeManager(config.REPO_ROOT)
+
+
+def _external_runner() -> ExternalHarnessRunner:
+    global _ext_runner
+    root = Path(config.REPO_ROOT).resolve()
+    if _ext_runner is None or _ext_runner.data_root != root:
+        _ext_runner = ExternalHarnessRunner(root)
+    return _ext_runner
 
 
 class WorkspaceCreate(BaseModel):
@@ -516,3 +527,68 @@ def remove_session_worktree(wid: str, wt_id: str, body: WorktreeRemoveBody,
         ) from e
     except WorktreeError as e:
         raise HTTPException(400, str(e)) from e
+
+
+# --- External CLI Harness Adapter (claude / codex / opencode -> ProposalStore Bridge) ---
+
+
+class ExternalHarnessRunBody(BaseModel):
+    harness_id: str
+    goal: str
+    selection_context: str = ""
+    timeout_s: float = Field(default=180.0, ge=1.0, le=900.0)
+    wait: bool = False
+
+
+@router.get("/{wid}/external-harnesses")
+def get_external_harnesses(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    return {"workspace_id": wid, "harnesses": list_external_harnesses()}
+
+
+@router.get("/{wid}/external-runs")
+def list_workspace_external_runs(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    return {"workspace_id": wid, "runs": _external_runner().list_runs(wid)}
+
+
+@router.post("/{wid}/external-runs")
+def start_workspace_external_run(wid: str, body: ExternalHarnessRunBody,
+                                 user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _external_runner().start_run(
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            harness_id=body.harness_id,
+            goal=body.goal,
+            proposal_store=_prop_store(),
+            selection_context=body.selection_context,
+            protected_globs=ws.get("protected"),
+            timeout_s=body.timeout_s,
+            wait=body.wait,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except (WorktreeError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{wid}/external-runs/{run_id}")
+def get_workspace_external_run(wid: str, run_id: str,
+                               user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _external_runner().get_run(run_id, workspace_id=wid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/external-runs/{run_id}/cancel")
+def cancel_workspace_external_run(wid: str, run_id: str,
+                                  user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _external_runner().cancel_run(run_id, workspace_id=wid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
