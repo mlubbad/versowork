@@ -62,4 +62,12 @@ describe("Tauri CSP ↔ artifact preview runtime agreement", () => {
     expect(workerSrc).toContain("'self'");
     expect(workerSrc).toContain("blob:");
   });
+
+  it("frame-src allows loopback local dev-server previews without admitting arbitrary remote origins", () => {
+    const frameSrc = directive("frame-src");
+    expect(frameSrc).toBeTruthy();
+    expect(frameSrc).toContain("http://127.0.0.1:*");
+    expect(frameSrc).toContain("http://localhost:*");
+    expect(frameSrc).not.toContain("https://*");
+  });
 });

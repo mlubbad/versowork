@@ -12,12 +12,17 @@ import {
   ApiError,
   type ArenaContenderInput,
   type ArenaRun,
+  type DevServerPreset,
   type ExternalCliHarness,
   type ExternalCliRun,
   type ExtractedContextSelection,
+  type GitPrCheckStatus,
   type ModelCodingCapabilities,
+  type RepoTrustAudit,
   restoreCheckpoint,
   type SessionWorktree,
+  streamTurn,
+  type WorkbenchProcess,
   type WorkspaceInfo,
   type WorkspaceSearchMatch,
   workspaces,
@@ -156,8 +161,23 @@ export function useCodeWorkspace({
   const [searchMatches, setSearchMatches] = useState<WorkspaceSearchMatch[]>([]);
 
   const [testDrawerOpen, setTestDrawerOpen] = useState(false);
+  const [workbenchTab, setWorkbenchTab] = useState<"terminal" | "preview" | "tests" | "memory">(
+    "terminal",
+  );
   const [testCommand, setTestCommand] = useState("");
   const [testRun, setTestRun] = useState<WorkspaceTestRun | null>(null);
+
+  // Next-Gen Workbench state (SKY-1181): Terminal, Dev-Servers, Live Preview, Trust Shield, Memory, Handoff, PR/CI & /btw
+  const [workbenchProcesses, setWorkbenchProcesses] = useState<WorkbenchProcess[]>([]);
+  const [devServerPresets, setDevServerPresets] = useState<DevServerPreset[]>([]);
+  const [activePreviewUrl, setActivePreviewUrl] = useState<string>("");
+  const [trustAudit, setTrustAudit] = useState<RepoTrustAudit | null>(null);
+  const [handoffMarkdown, setHandoffMarkdown] = useState<string>("");
+  const [prStatus, setPrStatus] = useState<GitPrCheckStatus | null>(null);
+  const [btwOpen, setBtwOpen] = useState(false);
+  const [btwBusy, setBtwBusy] = useState(false);
+  const [btwTurns, setBtwTurns] = useState<{ q: string; a: string }[]>([]);
+  const btwAbortRef = useRef<AbortController | null>(null);
 
   const [modelCaps, setModelCaps] = useState<ModelCodingCapabilities>(() => ({
     context_window: 128_000,
@@ -223,6 +243,10 @@ export function useCodeWorkspace({
         setWorktrees([]);
         setExternalRuns([]);
         setArenas([]);
+        setWorkbenchProcesses([]);
+        setDevServerPresets([]);
+        setTrustAudit(null);
+        setPrStatus(null);
       }
       return;
     }
@@ -234,6 +258,16 @@ export function useCodeWorkspace({
       setTree(buildTree(tRes.entries));
       setFlatPaths(tRes.entries.filter((e) => e.type === "file").map((e) => e.path));
       setProposals(pRes.proposals);
+      void Promise.all([
+        workspaces.getTrustAndMemory(wid).catch(() => null),
+        workspaces
+          .listWorkbenchProcesses(wid)
+          .catch(() => ({ processes: [] as WorkbenchProcess[], dev_server_presets: [] as DevServerPreset[] })),
+      ]).then(([tr, wb]) => {
+        if (tr) setTrustAudit(tr);
+        setWorkbenchProcesses(wb.processes);
+        setDevServerPresets(wb.dev_server_presets);
+      });
       if (parentWid) {
         void Promise.all([
           workspaces.listWorktrees(parentWid).catch(() => ({ worktrees: [] as SessionWorktree[] })),
@@ -330,7 +364,14 @@ export function useCodeWorkspace({
   );
 
   const detachCurrentWorkspace = useCallback(() => {
-    if (wid) disposeWorkspaceModels(wid);
+    if (wid) {
+      void workspaces.reapWorkbench(wid).catch(() => {});
+      disposeWorkspaceModels(wid);
+    }
+    if (btwAbortRef.current) {
+      btwAbortRef.current.abort();
+      btwAbortRef.current = null;
+    }
     onDetachWorkspace();
   }, [wid, onDetachWorkspace]);
 
@@ -788,6 +829,7 @@ export function useCodeWorkspace({
   const startTestRun = useCallback(
     async (opts?: { forProposal?: PatchProposal }) => {
       if (!wid) return;
+      setWorkbenchTab("tests");
       setTestDrawerOpen(true);
       try {
         const prop = opts?.forProposal;
@@ -1207,6 +1249,365 @@ export function useCodeWorkspace({
     [parentWid, wid, activeWorktree, returnToBaseWorkspace, stageIncomingProposal],
   );
 
+  // --- Next-Gen Workbench: Anchored Hunk Comments, Terminal, Dev-Servers, Shield, Memory, Handoff, PR/CI & /btw (SKY-1181) ---
+
+  const addHunkComment = useCallback(
+    async (proposalId: string, filePath: string, hunkId: string, body: string, lineHint?: number) => {
+      if (!wid || !body.trim()) return null;
+      try {
+        const updated = await workspaces.addProposalComment(wid, proposalId, {
+          file_path: filePath,
+          hunk_id: hunkId,
+          body: body.trim(),
+          line_hint: lineHint,
+        });
+        setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        return updated;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid],
+  );
+
+  const deleteHunkComment = useCallback(
+    async (proposalId: string, commentId: string) => {
+      if (!wid) return null;
+      try {
+        const updated = await workspaces.deleteProposalComment(wid, proposalId, commentId);
+        setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        return updated;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid],
+  );
+
+  const requestProposalRevisionPrompt = useCallback(
+    async (proposalId: string, extraNote = "") => {
+      if (!wid) return null;
+      try {
+        const res = await workspaces.formatProposalRevisionPrompt(wid, proposalId, extraNote);
+        return res.prompt;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid],
+  );
+
+  const runWorkbenchCommand = useCallback(
+    async (opts: {
+      command: string;
+      kind?: "terminal" | "dev_server";
+      label?: string;
+      expectedPort?: number | null;
+      background?: boolean;
+    }) => {
+      if (!wid || !opts.command.trim()) return null;
+      const targetTab = opts.kind === "dev_server" ? "preview" : "terminal";
+      setWorkbenchTab(targetTab);
+      setTestDrawerOpen(true);
+      try {
+        const proc = await workspaces.execWorkbenchCommand(wid, {
+          command: opts.command.trim(),
+          kind: opts.kind ?? "terminal",
+          label: opts.label ?? "",
+          expected_port: opts.expectedPort ?? null,
+          background: Boolean(opts.background),
+          permission_mode: permissionMode,
+        });
+        setWorkbenchProcesses((prev) => [proc, ...prev.filter((p) => p.id !== proc.id)]);
+        if (proc.preview_url) {
+          setActivePreviewUrl(proc.preview_url);
+        }
+        if (!opts.background) {
+          // Sync file tree & detect out-of-band buffer disk modifications (Council Blind Spot #2)
+          await refreshWorkspace();
+          if (activeBuffer && !activeBuffer.binary) {
+            try {
+              const disk = await workspaces.readFile(wid, activeBuffer.path);
+              if (disk.sha256 && disk.sha256 !== activeBuffer.sha256) {
+                if (activeBuffer.content === activeBuffer.savedContent) {
+                  await reloadBufferFromDisk(activeBuffer.path);
+                } else {
+                  setBuffersByWs((prev) => ({
+                    ...prev,
+                    [wid]: (prev[wid] ?? []).map((b) =>
+                      b.path === activeBuffer.path
+                        ? {
+                            ...b,
+                            staleConflict: {
+                              diskSha256: disk.sha256 ?? "",
+                              message: "Terminal command modified this file on disk. Reload disk copy or overwrite.",
+                            },
+                          }
+                        : b,
+                    ),
+                  }));
+                }
+              }
+            } catch {
+              // File may have been moved/deleted by command
+            }
+          }
+        }
+        return proc;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid, permissionMode, refreshWorkspace, activeBuffer, reloadBufferFromDisk],
+  );
+
+  const stopWorkbenchProcess = useCallback(
+    async (procId: string) => {
+      if (!wid) return null;
+      try {
+        const stopped = await workspaces.stopWorkbenchProcess(wid, procId);
+        setWorkbenchProcesses((prev) => prev.map((p) => (p.id === procId ? stopped : p)));
+        return stopped;
+      } catch (e) {
+        setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
+        return null;
+      }
+    },
+    [wid],
+  );
+
+  // Poll running background dev-servers / terminal processes for port discovery & logs
+  useEffect(() => {
+    const runningIds = workbenchProcesses.filter((p) => p.status === "running").map((p) => p.id);
+    if (!wid || runningIds.length === 0) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      for (const pid of runningIds) {
+        void workspaces
+          .getWorkbenchProcess(wid, pid)
+          .then((latest) => {
+            if (cancelled) return;
+            setWorkbenchProcesses((prev) => prev.map((p) => (p.id === pid ? latest : p)));
+            if (latest.preview_url) {
+              setActivePreviewUrl((cur) => cur || latest.preview_url || "");
+            }
+          })
+          .catch(() => {});
+      }
+    }, 650);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [wid, workbenchProcesses]);
+
+  // Attach terminal / dev-server / test output directly to the session's prompt context rail
+  const attachOutputAsContext = useCallback(
+    (label: string, outputText: string) => {
+      if (!wid || !outputText.trim()) return;
+      const trimmed = outputText.trim().slice(-6000);
+      const lineCount = Math.max(1, trimmed.split("\n").length);
+      const chip: AttachedCodeContext = {
+        id: `${wid}:terminal:${label}:${Date.now()}`,
+        workspaceId: wid,
+        path: `terminal/${label.replace(/[^a-zA-Z0-9_.-]+/g, "_")}`,
+        start_line: 1,
+        end_line: lineCount,
+        total_lines: lineCount,
+        sha256: "terminal_output",
+        snippet: trimmed,
+      };
+      setAttachedBySession((prev) => ({
+        ...prev,
+        [sessionKey]: [...(prev[sessionKey] ?? []), chip],
+      }));
+      setNotice({ kind: "ok", text: `Attached output from '${label}' to prompt context.` });
+    },
+    [wid, sessionKey],
+  );
+
+  // Attach a whole or head-clamped file by @mention path from the Code composer
+  const attachFileByMention = useCallback(
+    async (relPath: string) => {
+      if (!wid || !relPath.trim()) return false;
+      try {
+        const verified = await workspaces.extractContext(wid, {
+          path: relPath.trim(),
+          start_line: 1,
+          end_line: 160,
+          permission_mode: permissionMode,
+        });
+        const chip: AttachedCodeContext = {
+          ...verified,
+          id: `${wid}:${verified.path}:${verified.start_line}-${verified.end_line}`,
+          workspaceId: wid,
+        };
+        setAttachedBySession((prev) => {
+          const cur = prev[sessionKey] ?? [];
+          return { ...prev, [sessionKey]: [...cur.filter((c) => c.id !== chip.id), chip] };
+        });
+        setNotice({ kind: "info", text: `Attached @${verified.path} (L1-L${verified.end_line})` });
+        return true;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return false;
+      }
+    },
+    [wid, permissionMode, sessionKey],
+  );
+
+  const refreshTrustAudit = useCallback(async () => {
+    if (!wid) return null;
+    try {
+      const res = await workspaces.getTrustAndMemory(wid);
+      setTrustAudit(res);
+      return res;
+    } catch {
+      return null;
+    }
+  }, [wid]);
+
+  const initOrSaveMemory = useCallback(
+    async (path = "VERSOWORK.md", content: string | null = null) => {
+      if (!wid) return null;
+      try {
+        const res = await workspaces.initProjectMemory(wid, { path, content });
+        setTrustAudit(res.trust);
+        await refreshWorkspace();
+        setWorkbenchTab("memory");
+        setTestDrawerOpen(true);
+        setNotice({ kind: "ok", text: `Saved project instructions in ${res.path}` });
+        return res;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid, refreshWorkspace],
+  );
+
+  const generateHandoff = useCallback(
+    async (goal = "", notes = "") => {
+      if (!wid) return null;
+      try {
+        const res = await workspaces.createHandoff(wid, { goal, notes, persist: true });
+        setHandoffMarkdown(res.markdown);
+        setWorkbenchTab("memory");
+        setTestDrawerOpen(true);
+        await refreshWorkspace();
+        setNotice({
+          kind: "ok",
+          text: `Generated session handoff (${res.path ?? "HANDOFF.md"}) on ${res.branch}@${res.head}`,
+        });
+        return res;
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof ApiError ? String(e.detail || e.message) : String(e),
+        });
+        return null;
+      }
+    },
+    [wid, refreshWorkspace],
+  );
+
+  const refreshPrStatus = useCallback(
+    async (branch?: string) => {
+      const targetWid = wid;
+      if (!targetWid) return null;
+      try {
+        const res = await workspaces.getGitPrStatus(targetWid, branch);
+        setPrStatus(res);
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    [wid],
+  );
+
+  const askBtwSideQuestion = useCallback(
+    (question: string) => {
+      const q = question.trim();
+      if (!q) return;
+      setBtwOpen(true);
+      setBtwBusy(true);
+      const ctxPrefix = activeBuffer && !activeBuffer.binary
+        ? `<active_file path="${activeBuffer.path}">\n${activeBuffer.content.slice(0, 6000)}\n</active_file>\n\n`
+        : "";
+      setBtwTurns((prev) => [...prev, { q, a: "" }]);
+      if (btwAbortRef.current) btwAbortRef.current.abort();
+      const abort = streamTurn(
+        {
+          goal: `${ctxPrefix}Side question (/btw, concise & read-only): ${q}`,
+          history: [],
+          provider: provider || null,
+          model: model || "default",
+          permission_mode: "plan",
+        },
+        (ev) => {
+          if (ev.type === "delta" && ev.scope === "answer") {
+            setBtwTurns((prev) => {
+              if (!prev.length) return prev;
+              const copy = [...prev];
+              const last = copy[copy.length - 1];
+              copy[copy.length - 1] = { ...last, a: last.a + ev.text };
+              return copy;
+            });
+          } else if (ev.type === "error") {
+            setBtwTurns((prev) => {
+              if (!prev.length) return prev;
+              const copy = [...prev];
+              const last = copy[copy.length - 1];
+              copy[copy.length - 1] = { ...last, a: last.a || `Error: ${ev.text}` };
+              return copy;
+            });
+            setBtwBusy(false);
+          } else if (ev.type === "done") {
+            setBtwBusy(false);
+          }
+        },
+        (err) => {
+          setBtwTurns((prev) => {
+            if (!prev.length) return prev;
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            copy[copy.length - 1] = {
+              ...last,
+              a: last.a || `Side query unavailable: ${err instanceof Error ? err.message : String(err)}`,
+            };
+            return copy;
+          });
+          setBtwBusy(false);
+        },
+      );
+      btwAbortRef.current = abort;
+    },
+    [activeBuffer, provider, model],
+  );
+
   // Transparent live activity status (waiting on provider vs tool vs tests)
   const liveStatus = useMemo(() => {
     if (testRun?.status === "running") {
@@ -1241,6 +1642,7 @@ export function useCodeWorkspace({
   return {
     recents,
     tree,
+    flatPaths,
     buffers,
     activeBuffer,
     activePath,
@@ -1257,6 +1659,8 @@ export function useCodeWorkspace({
     attachedContexts,
     totalAttachedChars,
     attachActiveSelection,
+    attachOutputAsContext,
+    attachFileByMention,
     removeAttachedContext,
     clearAttachedContext,
     quickOpenVisible,
@@ -1278,12 +1682,35 @@ export function useCodeWorkspace({
     applying,
     declineActiveProposal,
     rewindProposalCheckpoint,
+    addHunkComment,
+    deleteHunkComment,
+    requestProposalRevisionPrompt,
     centerMode,
     setCenterMode,
     inlineDiff,
     setInlineDiff,
     testDrawerOpen,
     setTestDrawerOpen,
+    workbenchTab,
+    setWorkbenchTab,
+    workbenchProcesses,
+    devServerPresets,
+    activePreviewUrl,
+    setActivePreviewUrl,
+    runWorkbenchCommand,
+    stopWorkbenchProcess,
+    trustAudit,
+    refreshTrustAudit,
+    initOrSaveMemory,
+    generateHandoff,
+    handoffMarkdown,
+    prStatus,
+    refreshPrStatus,
+    btwOpen,
+    setBtwOpen,
+    btwBusy,
+    btwTurns,
+    askBtwSideQuestion,
     testCommand,
     setTestCommand,
     testRun,

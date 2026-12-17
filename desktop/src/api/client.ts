@@ -844,6 +844,79 @@ export interface ArenaRun {
   finished_at: number | null;
 }
 
+// Next-Gen Workbench types (SKY-1181)
+export interface WorkbenchProcess {
+  id: string;
+  workspace_id: string;
+  workspace_root: string;
+  kind: "terminal" | "dev_server";
+  label: string;
+  command: string;
+  pid: number;
+  pgid: number;
+  status: "running" | "passed" | "failed" | "cancelled" | "timed_out";
+  exit_code: number | null;
+  started_at: number;
+  ended_at: number | null;
+  duration_ms: number;
+  expected_port: number | null;
+  detected_port: number | null;
+  preview_url: string | null;
+  stdout: string;
+  stderr: string;
+  output_truncated: boolean;
+}
+
+export interface DevServerPreset {
+  id: string;
+  name: string;
+  command: string;
+  expected_port: number | null;
+  source: string;
+}
+
+export interface RepoTrustFinding {
+  severity: "warn" | "danger";
+  file: string;
+  rule: string;
+  detail: string;
+}
+
+export interface ProjectMemoryFile {
+  path: string;
+  size: number;
+  lines: number;
+  poisoned: boolean;
+  poison_rules: string[];
+  preview: string;
+  content: string;
+}
+
+export interface RepoTrustAudit {
+  workspace_id: string;
+  status: "clean" | "warn" | "danger";
+  findings: RepoTrustFinding[];
+  memory_files: ProjectMemoryFile[];
+  checked_at: number;
+}
+
+export interface GitPrCheckStatus {
+  workspace_id: string;
+  available: boolean;
+  has_pr: boolean;
+  reason?: string;
+  number?: number;
+  title?: string;
+  url?: string;
+  state?: string;
+  merge_state?: string;
+  head_branch?: string;
+  base_branch?: string;
+  failing_count?: number;
+  pending_count?: number;
+  checks: { name: string; status: string; detail_url: string }[];
+}
+
 // A harness code workspace (attached folder): the registry entry the backend resolves
 // workspace_id against.
 export interface WorkspaceInfo {
@@ -1051,6 +1124,83 @@ export const workspaces = {
       `/harness/workspaces/${encodeURIComponent(wid)}/arena/${encodeURIComponent(arenaId)}/adopt/${encodeURIComponent(contenderId)}`,
       {},
     ),
+  // Next-Gen Workbench (SKY-1181): Anchored Review Comments, Terminal, Dev-Servers, Security Shield, Memory, Handoff, PR/CI
+  addProposalComment: (
+    wid: string,
+    pid: string,
+    body: { file_path: string; hunk_id: string; body: string; line_hint?: number },
+  ) =>
+    api.post<PatchProposal>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/proposals/${encodeURIComponent(pid)}/comments`,
+      body,
+    ),
+  deleteProposalComment: (wid: string, pid: string, commentId: string) =>
+    api.del<PatchProposal>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/proposals/${encodeURIComponent(pid)}/comments/${encodeURIComponent(commentId)}`,
+    ),
+  formatProposalRevisionPrompt: (wid: string, pid: string, extraNote = "") =>
+    api.post<{ proposal_id: string; comment_count: number; prompt: string }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/proposals/${encodeURIComponent(pid)}/revision-prompt`,
+      { extra_note: extraNote },
+    ),
+  getTrustAndMemory: (wid: string) =>
+    api.get<RepoTrustAudit>(`/harness/workspaces/${encodeURIComponent(wid)}/trust`),
+  initProjectMemory: (wid: string, body: { path?: string; content?: string | null }) =>
+    api.post<{ ok: boolean; path: string; size: number; content: string; trust: RepoTrustAudit }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/memory/init`,
+      body,
+    ),
+  createHandoff: (wid: string, body: { goal?: string; notes?: string; persist?: boolean }) =>
+    api.post<{
+      ok: boolean;
+      path: string | null;
+      branch: string;
+      head: string;
+      dirty_count: number;
+      markdown: string;
+    }>(`/harness/workspaces/${encodeURIComponent(wid)}/handoff`, body),
+  listWorkbenchProcesses: (wid: string) =>
+    api.get<{
+      workspace_id: string;
+      processes: WorkbenchProcess[];
+      dev_server_presets: DevServerPreset[];
+    }>(`/harness/workspaces/${encodeURIComponent(wid)}/workbench/processes`),
+  execWorkbenchCommand: (
+    wid: string,
+    body: {
+      command: string;
+      kind?: "terminal" | "dev_server";
+      label?: string;
+      expected_port?: number | null;
+      background?: boolean;
+      timeout_s?: number;
+      permission_mode?: string;
+    },
+  ) =>
+    api.post<WorkbenchProcess>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/workbench/exec`,
+      body,
+    ),
+  getWorkbenchProcess: (wid: string, procId: string) =>
+    api.get<WorkbenchProcess>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/workbench/processes/${encodeURIComponent(procId)}`,
+    ),
+  stopWorkbenchProcess: (wid: string, procId: string) =>
+    api.post<WorkbenchProcess>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/workbench/processes/${encodeURIComponent(procId)}/stop`,
+      {},
+    ),
+  reapWorkbench: (wid: string) =>
+    api.post<{ workspace_id: string; reaped_count: number; reaped_ids: string[] }>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/workbench/reap`,
+      {},
+    ),
+  getGitPrStatus: (wid: string, branch?: string) => {
+    const qs = branch ? `?branch=${encodeURIComponent(branch)}` : "";
+    return api.get<GitPrCheckStatus>(
+      `/harness/workspaces/${encodeURIComponent(wid)}/git/pr-status${qs}`,
+    );
+  },
 };
 
 // Download a workspace file a code_execution run produced (a chart PNG, the merged CSV…).

@@ -25,9 +25,11 @@ export interface CoworkBridgeProps {
 export function WorktreeGitDrawer({
   ctrl,
   onClose,
+  onDispatchPrompt,
 }: {
   ctrl: CodeWorkspaceController;
   onClose: () => void;
+  onDispatchPrompt?: (prompt: string) => void;
 }) {
   const [newLabel, setNewLabel] = useState("");
   const [commitMsg, setCommitMsg] = useState("");
@@ -259,6 +261,14 @@ export function WorktreeGitDrawer({
                 >
                   Create PR
                 </button>
+                <button
+                  type="button"
+                  className="vw-bar-btn compact"
+                  onClick={() => void ctrl.refreshPrStatus(targetWt.branch)}
+                  data-testid="check-pr-ci-btn"
+                >
+                  PR / CI status
+                </button>
                 {pf && !pf.safe_to_remove && (
                   <button
                     type="button"
@@ -269,6 +279,37 @@ export function WorktreeGitDrawer({
                   </button>
                 )}
               </div>
+              {ctrl.prStatus && (
+                <div className="vw-pr-status-strip" data-testid="pr-ci-status-strip">
+                  {ctrl.prStatus.has_pr ? (
+                    <>
+                      <span className="vw-mono">
+                        PR #{ctrl.prStatus.number} · {ctrl.prStatus.state} ·{" "}
+                        {ctrl.prStatus.failing_count ?? 0} failing / {ctrl.prStatus.checks.length} checks
+                      </span>
+                      {(ctrl.prStatus.failing_count ?? 0) > 0 && onDispatchPrompt && (
+                        <button
+                          type="button"
+                          className="vw-primary-btn compact"
+                          onClick={() => {
+                            const failed = ctrl.prStatus!.checks
+                              .filter((c) => c.status === "failed")
+                              .map((c) => c.name)
+                              .join(", ");
+                            onDispatchPrompt(
+                              `Fix failing CI checks on PR #${ctrl.prStatus!.number} (${ctrl.prStatus!.head_branch}): ${failed}`,
+                            );
+                          }}
+                        >
+                          Send failing CI to Agent
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="vw-wt-meta">{ctrl.prStatus.reason || "No open PR on this branch."}</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -664,9 +705,20 @@ interface UnifiedAgentItem {
   bucket: "needs_action" | "running" | "completed";
   statusLabel: string;
   outputPreview: string;
+  sortTimestamp: number;
+  waitLabel?: string;
   coworkTask?: CoworkTask;
   cliRun?: ExternalCliRun;
   proposalId?: string;
+}
+
+function formatWaitDuration(sinceEpochSec: number): string {
+  if (!sinceEpochSec || sinceEpochSec <= 0) return "";
+  const elapsedSec = Math.max(1, Math.floor(Date.now() / 1000 - sinceEpochSec));
+  if (elapsedSec < 60) return `waiting ${elapsedSec}s`;
+  const mins = Math.floor(elapsedSec / 60);
+  if (mins < 60) return `waiting ${mins}m`;
+  return `waiting ${Math.floor(mins / 60)}h`;
 }
 
 export function ParallelAgentsInboxView({
@@ -720,6 +772,8 @@ export function ParallelAgentsInboxView({
           bucket: "needs_action",
           statusLabel: "Awaiting hunk review",
           outputPreview: p.files.map((f) => `${f.op} ${f.path} (${f.hunks.length} hunk)`).join("\n"),
+          sortTimestamp: p.created_at || 0,
+          waitLabel: formatWaitDuration(p.created_at || 0),
           proposalId: p.id,
         });
       }
@@ -732,6 +786,7 @@ export function ParallelAgentsInboxView({
           : r.proposal_id
             ? "needs_action"
             : "completed";
+      const ts = r.finished_at ?? r.started_at ?? 0;
       list.push({
         uid: `cli:${r.id}`,
         source: "external_cli",
@@ -740,6 +795,8 @@ export function ParallelAgentsInboxView({
         bucket,
         statusLabel: r.status,
         outputPreview: r.output || "Running in sandboxed worktree...",
+        sortTimestamp: ts,
+        waitLabel: bucket === "needs_action" ? formatWaitDuration(ts) : undefined,
         cliRun: r,
         proposalId: r.proposal_id ?? undefined,
       });
@@ -754,6 +811,7 @@ export function ParallelAgentsInboxView({
         : t.status === "running"
           ? "running"
           : "completed";
+      const parsedSec = t.created_at ? Math.floor(Date.parse(t.created_at) / 1000) || 0 : 0;
       list.push({
         uid: `cw:${t.id}`,
         source: "cowork",
@@ -762,9 +820,30 @@ export function ParallelAgentsInboxView({
         bucket,
         statusLabel: hasPendingHitl ? "Awaiting approval" : t.status,
         outputPreview: det?.answer || det?.goal || t.title,
+        sortTimestamp: parsedSec,
+        waitLabel: hasPendingHitl ? formatWaitDuration(parsedSec) : undefined,
         coworkTask: t,
       });
     }
+
+    // Practitioner priority queue (r/ClaudeCode 1ymgw7b):
+    // 1. Blocked-on-human (needs_action) FIRST, ordered LONGEST-WAITING first (oldest timestamp first)
+    // 2. Actively running SECOND
+    // 3. Completed THIRD (most recent first)
+    const bucketRank: Record<UnifiedAgentItem["bucket"], number> = {
+      needs_action: 0,
+      running: 1,
+      completed: 2,
+    };
+    list.sort((a, b) => {
+      if (bucketRank[a.bucket] !== bucketRank[b.bucket]) {
+        return bucketRank[a.bucket] - bucketRank[b.bucket];
+      }
+      if (a.bucket === "needs_action") {
+        return (a.sortTimestamp || Number.MAX_SAFE_INTEGER) - (b.sortTimestamp || Number.MAX_SAFE_INTEGER);
+      }
+      return (b.sortTimestamp || 0) - (a.sortTimestamp || 0);
+    });
 
     return list;
   }, [ctrl.proposals, ctrl.externalRuns, coworkTasks, coworkDetails]);
@@ -911,6 +990,7 @@ export function ParallelAgentsInboxView({
                   </button>
                   <div className="vw-inbox-card-foot">
                     <span className="vw-tag">{item.statusLabel}</span>
+                    {item.waitLabel && <span className="vw-tag warn">{item.waitLabel}</span>}
                     {splitMode && !pinnedLeft && (
                       <button
                         type="button"

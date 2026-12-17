@@ -680,3 +680,216 @@ def adopt_workspace_arena_contender(wid: str, arena_id: str, contender_id: str,
         raise HTTPException(404, str(e)) from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+# --- Next-Gen Workbench: Terminal, Dev-Servers, Security Shield, Memory, Handoff, PR/CI & Hunk Comments (SKY-1181) ---
+
+
+class ProposalCommentBody(BaseModel):
+    file_path: str
+    hunk_id: str
+    body: str
+    line_hint: int | None = None
+
+
+class ProposalRevisionBody(BaseModel):
+    extra_note: str = ""
+
+
+class WorkbenchExecBody(BaseModel):
+    command: str
+    kind: Literal["terminal", "dev_server"] = "terminal"
+    label: str = ""
+    expected_port: int | None = None
+    background: bool = False
+    timeout_s: float = Field(default=45.0, ge=1.0, le=600.0)
+    permission_mode: str = "default"
+
+
+class ProjectMemoryInitBody(BaseModel):
+    path: str = "VERSOWORK.md"
+    content: str | None = None
+
+
+class SessionHandoffBody(BaseModel):
+    goal: str = ""
+    notes: str = ""
+    persist: bool = True
+
+
+@router.post("/{wid}/proposals/{proposal_id}/comments")
+def add_workspace_proposal_comment(wid: str, proposal_id: str, body: ProposalCommentBody,
+                                   user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _prop_store().add_review_comment(
+            proposal_id,
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            file_path=body.file_path,
+            hunk_id=body.hunk_id,
+            body=body.body,
+            line_hint=body.line_hint,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.delete("/{wid}/proposals/{proposal_id}/comments/{comment_id}")
+def delete_workspace_proposal_comment(wid: str, proposal_id: str, comment_id: str,
+                                      user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _prop_store().delete_review_comment(
+            proposal_id,
+            comment_id,
+            workspace_id=wid,
+            workspace_root=ws["root"],
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/proposals/{proposal_id}/revision-prompt")
+def format_workspace_proposal_revision(wid: str, proposal_id: str, body: ProposalRevisionBody,
+                                       user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _prop_store().format_revision_prompt(
+            proposal_id,
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            extra_note=body.extra_note,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{wid}/trust")
+def get_workspace_trust_and_memory(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import scan_repository_trust
+
+    ws = _require_ws(wid)
+    return {"workspace_id": wid, **scan_repository_trust(ws["root"])}
+
+
+@router.post("/{wid}/memory/init")
+def init_workspace_project_memory(wid: str, body: ProjectMemoryInitBody,
+                                  user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import init_or_update_project_memory
+
+    ws = _require_ws(wid)
+    try:
+        return init_or_update_project_memory(
+            ws["root"],
+            path=body.path,
+            content=body.content,
+            protected_globs=ws.get("protected"),
+        )
+    except (JailError, ProtectedPathError) as e:
+        raise HTTPException(403, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/{wid}/handoff")
+def create_workspace_session_handoff(wid: str, body: SessionHandoffBody,
+                                     user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import generate_session_handoff
+
+    ws = _require_ws(wid)
+    props = _prop_store().list_proposals(workspace_id=wid, workspace_root=ws["root"])
+    wts = _wt_manager().list_worktrees(wid)
+    return generate_session_handoff(
+        workspace_id=wid,
+        workspace_root=ws["root"],
+        goal=body.goal,
+        notes=body.notes,
+        proposals=props,
+        worktrees=wts,
+        persist=body.persist,
+    )
+
+
+@router.get("/{wid}/workbench/processes")
+def list_workspace_workbench_processes(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import discover_dev_servers, get_lifecycle_manager
+
+    ws = _require_ws(wid)
+    mgr = get_lifecycle_manager()
+    return {
+        "workspace_id": wid,
+        "processes": mgr.list_processes(wid),
+        "dev_server_presets": discover_dev_servers(ws["root"]),
+    }
+
+
+@router.post("/{wid}/workbench/exec")
+def exec_workspace_workbench_command(wid: str, body: WorkbenchExecBody,
+                                     user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import get_lifecycle_manager
+
+    ws = _require_ws(wid)
+    try:
+        return get_lifecycle_manager().execute(
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            command=body.command,
+            kind=body.kind,
+            label=body.label,
+            expected_port=body.expected_port,
+            background=body.background,
+            timeout_s=body.timeout_s,
+            permission_mode=body.permission_mode,
+        )
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{wid}/workbench/processes/{proc_id}")
+def get_workspace_workbench_process(wid: str, proc_id: str,
+                                    user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import get_lifecycle_manager
+
+    _require_ws(wid)
+    try:
+        return get_lifecycle_manager().get_process(wid, proc_id)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/workbench/processes/{proc_id}/stop")
+def stop_workspace_workbench_process(wid: str, proc_id: str,
+                                     user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import get_lifecycle_manager
+
+    _require_ws(wid)
+    try:
+        return get_lifecycle_manager().stop_process(wid, proc_id)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/workbench/reap")
+def reap_workspace_workbench_processes(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import get_lifecycle_manager
+
+    _require_ws(wid)
+    return get_lifecycle_manager().reap_workspace(wid)
+
+
+@router.get("/{wid}/git/pr-status")
+def get_workspace_git_pr_status(wid: str, branch: str | None = None,
+                                user: str = Depends(current_user)) -> dict[str, Any]:
+    from ocd_core.harness.code_workbench import inspect_pr_and_ci_status
+
+    ws = _require_ws(wid)
+    return {"workspace_id": wid, **inspect_pr_and_ci_status(ws["root"], branch=branch)}

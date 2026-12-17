@@ -282,15 +282,84 @@ export default function App() {
 
   const sendWithCodeContext = useCallback(
     (text: string, images?: string[]) => {
-      if (view === "code" && codeStudio.attachedContexts.length > 0) {
-        const enriched = formatPromptWithAttachedContext(text, codeStudio.attachedContexts);
-        codeStudio.clearAttachedContext();
-        void send(enriched, images);
-        return;
+      const trimmed = text.trim();
+      if (view === "code" && workspace) {
+        // 1. Direct bang-shell (`! <cmd>`) executes locally in Workbench Terminal without LLM token burn
+        if (trimmed.startsWith("!")) {
+          const shellCmd = trimmed.slice(1).trim();
+          if (shellCmd) {
+            void codeStudio.runWorkbenchCommand({ command: shellCmd, kind: "terminal" });
+          }
+          return;
+        }
+        // 2. Ephemeral `/btw <question>` side query (read-only, never mutates main coding session)
+        if (trimmed === "/btw" || trimmed.startsWith("/btw ")) {
+          const q = trimmed.slice(4).trim();
+          if (q) {
+            codeStudio.askBtwSideQuestion(q);
+          } else {
+            codeStudio.setBtwOpen(true);
+          }
+          return;
+        }
+        // 3. `/init [VERSOWORK.md|CLAUDE.md|AGENTS.md]` project memory scaffolding
+        if (trimmed === "/init" || trimmed.startsWith("/init ")) {
+          const arg = trimmed.slice(5).trim() || "VERSOWORK.md";
+          void codeStudio.initOrSaveMemory(arg, null);
+          return;
+        }
+        // 4. `/handoff [note]` deterministic session handover Markdown
+        if (trimmed === "/handoff" || trimmed.startsWith("/handoff ")) {
+          const note = trimmed.slice(8).trim();
+          void codeStudio.generateHandoff(note, "");
+          return;
+        }
+        // 5. `/security` or `/trust` opens Repo Security & Memory Poisoning Shield
+        if (trimmed === "/security" || trimmed === "/trust") {
+          codeStudio.setWorkbenchTab("memory");
+          codeStudio.setTestDrawerOpen(true);
+          void codeStudio.refreshTrustAudit();
+          return;
+        }
       }
-      void send(text, images);
+
+      // Resolve inline @file mentions in Code mode against verified workspace paths
+      const dispatchCodeTurn = async () => {
+        let extraAttachments = [...codeStudio.attachedContexts];
+        if (view === "code" && workspace && trimmed.includes("@")) {
+          const tokens = Array.from(trimmed.matchAll(/(?:^|\s)@([^\s,;]+)/g)).map((m) => m[1]);
+          const known = new Set(codeStudio.flatPaths);
+          for (const tok of tokens.slice(0, 5)) {
+            if (known.has(tok) && !extraAttachments.some((a) => a.path === tok)) {
+              try {
+                const extracted = await workspaces.extractContext(workspace.id, {
+                  path: tok,
+                  start_line: 1,
+                  end_line: 160,
+                  permission_mode: workspace.mode,
+                });
+                extraAttachments.push({
+                  ...extracted,
+                  id: `${workspace.id}:${extracted.path}:1-${extracted.end_line}`,
+                  workspaceId: workspace.id,
+                });
+              } catch {
+                // Protected or denied @mention skipped safely
+              }
+            }
+          }
+        }
+        if (view === "code" && extraAttachments.length > 0) {
+          const enriched = formatPromptWithAttachedContext(text, extraAttachments);
+          codeStudio.clearAttachedContext();
+          void send(enriched, images);
+          return;
+        }
+        void send(text, images);
+      };
+      void dispatchCodeTurn();
     },
-    [view, codeStudio, send],
+    [view, workspace, codeStudio, send],
   );
 
   // Restore a workspace's files to their state before a given message (RewindMenu).
@@ -538,10 +607,34 @@ export default function App() {
         },
       },
       {
-        label: "Code: Toggle Test Runner",
+        label: "Code: Toggle Workbench (Terminal, Preview, Tests & Shield)",
+        hint: "⌘J",
         run: () => {
           goView("code");
           codeStudio.setTestDrawerOpen((v) => !v);
+        },
+      },
+      {
+        label: "Code: Side Question (/btw)",
+        run: () => {
+          goView("code");
+          codeStudio.setBtwOpen((v) => !v);
+        },
+      },
+      {
+        label: "Code: Generate Session Handoff (/handoff)",
+        run: () => {
+          goView("code");
+          if (workspace) void codeStudio.generateHandoff("", "");
+        },
+      },
+      {
+        label: "Code: Repo Security & Memory Shield",
+        run: () => {
+          goView("code");
+          codeStudio.setWorkbenchTab("memory");
+          codeStudio.setTestDrawerOpen(true);
+          if (workspace) void codeStudio.refreshTrustAudit();
         },
       },
       { label: "Settings: models & keys", run: () => setSettingsPage("providers") },
@@ -942,6 +1035,7 @@ export default function App() {
               dark={isDarkTheme}
               modelLabel={active.model}
               providerLabel={active.provider}
+              onDispatchPrompt={sendWithCodeContext}
               cowork={{
                 tasks: cowork.tasks,
                 onStart: cowork.start,
@@ -1075,12 +1169,46 @@ export default function App() {
         {(state.messages.length > 0 || view === "code") && (
           <footer className="footer">
             {view === "code" && (
-              <CodeContextRail
-                items={codeStudio.attachedContexts}
-                totalChars={codeStudio.totalAttachedChars}
-                onRemove={codeStudio.removeAttachedContext}
-                onClear={codeStudio.clearAttachedContext}
-              />
+              <>
+                <CodeContextRail
+                  items={codeStudio.attachedContexts}
+                  totalChars={codeStudio.totalAttachedChars}
+                  onRemove={codeStudio.removeAttachedContext}
+                  onClear={codeStudio.clearAttachedContext}
+                />
+                {workspace && (() => {
+                  const activeDraft = getDraft(drafts, current?.cid ?? "new");
+                  const atMatch = activeDraft.match(/(?:^|\s)@([^\s]*)$/);
+                  if (!atMatch) return null;
+                  const q = atMatch[1].toLowerCase();
+                  const hits = codeStudio.flatPaths
+                    .filter((p) => !q || p.toLowerCase().includes(q))
+                    .slice(0, 6);
+                  if (!hits.length) return null;
+                  return (
+                    <div className="vw-mention-strip" role="listbox" aria-label="Workspace file mentions" data-testid="code-mention-strip">
+                      {hits.map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          className="vw-review-file-chip"
+                          onClick={() => {
+                            void codeStudio.attachFileByMention(p);
+                            const cleaned = activeDraft.replace(/(?:^|\s)@([^\s]*)$/, (m) =>
+                              m.startsWith(" ") ? ` @${p} ` : `@${p} `,
+                            );
+                            setDrafts((d) => setDraft(d, current?.cid ?? "new", cleaned));
+                          }}
+                        >
+                          <bdi className="vw-bidi-ltr vw-mono">@{p}</bdi>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </>
             )}
             <Composer
               busy={busy}
@@ -1093,7 +1221,7 @@ export default function App() {
               onTextChange={(t) => setDrafts((d) => setDraft(d, current?.cid ?? "new", t))}
               placeholder={
                 view === "code"
-                  ? "Describe the edit or review you want…"
+                  ? "Describe an edit, @file, ! shell cmd, /btw, or /handoff…"
                   : "Write a message…"
               }
               addMenu={addMenu}

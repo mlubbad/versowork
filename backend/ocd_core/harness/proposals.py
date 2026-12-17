@@ -723,3 +723,113 @@ class ProposalStore:
             "checkpoint_id": ckpt_id if persist_status else None,
             "applied_files": applied_files,
         }
+
+    # --- Anchored Per-Hunk Review Comments & Structured Revision Prompt (SKY-1181) ---
+
+    def add_review_comment(
+        self,
+        proposal_id: str,
+        *,
+        workspace_id: str,
+        workspace_root: str | Path,
+        file_path: str,
+        hunk_id: str,
+        body: str,
+        line_hint: int | None = None,
+    ) -> dict[str, Any]:
+        """Attach an anchored reviewer comment to a specific file + hunk on a proposal."""
+        text = (body or "").strip()
+        if not text:
+            raise ValueError("review comment must not be empty")
+        if len(text) > 4000:
+            raise ValueError("review comment exceeds 4000 characters")
+
+        data = self._load_owned(proposal_id, workspace_id=workspace_id, workspace_root=workspace_root)
+        matched_file = None
+        matched_hunk = None
+        for f_entry in data.get("files") or []:
+            if f_entry.get("path") == file_path:
+                matched_file = f_entry
+                for h in f_entry.get("hunks") or []:
+                    if h.get("id") == hunk_id:
+                        matched_hunk = h
+                        break
+                break
+        if matched_file is None or matched_hunk is None:
+            raise ValueError(f"Hunk '{hunk_id}' on file '{file_path}' not found in proposal '{proposal_id}'")
+
+        comments: list[dict[str, Any]] = list(data.get("comments") or [])
+        comment_rec = {
+            "id": f"rc_{uuid.uuid4().hex[:10]}",
+            "proposal_id": proposal_id,
+            "file_path": file_path,
+            "hunk_id": hunk_id,
+            "hunk_header": matched_hunk.get("header", ""),
+            "line_hint": line_hint if line_hint is not None else matched_hunk.get("new_start", 1),
+            "body": text,
+            "created_at": time.time(),
+        }
+        comments.append(comment_rec)
+        data["comments"] = comments
+        jsonstore.save_json(self._path(proposal_id), data)
+        return self.inspect_proposal(proposal_id, workspace_id=workspace_id, workspace_root=workspace_root)
+
+    def delete_review_comment(
+        self,
+        proposal_id: str,
+        comment_id: str,
+        *,
+        workspace_id: str,
+        workspace_root: str | Path,
+    ) -> dict[str, Any]:
+        data = self._load_owned(proposal_id, workspace_id=workspace_id, workspace_root=workspace_root)
+        before = list(data.get("comments") or [])
+        after = [c for c in before if c.get("id") != comment_id]
+        if len(after) == len(before):
+            raise FileNotFoundError(f"comment not found: {comment_id}")
+        data["comments"] = after
+        jsonstore.save_json(self._path(proposal_id), data)
+        return self.inspect_proposal(proposal_id, workspace_id=workspace_id, workspace_root=workspace_root)
+
+    def format_revision_prompt(
+        self,
+        proposal_id: str,
+        *,
+        workspace_id: str,
+        workspace_root: str | Path,
+        extra_note: str = "",
+    ) -> dict[str, Any]:
+        """Compile anchored hunk review comments into a surgical revision prompt for the coding agent."""
+        data = self._load_owned(proposal_id, workspace_id=workspace_id, workspace_root=workspace_root)
+        comments: list[dict[str, Any]] = list(data.get("comments") or [])
+        if not comments and not extra_note.strip():
+            raise ValueError("Add at least one anchored hunk review comment before requesting a revision")
+
+        hunk_lookup: dict[tuple[str, str], dict[str, Any]] = {}
+        for f_entry in data.get("files") or []:
+            for h in f_entry.get("hunks") or []:
+                hunk_lookup[(f_entry["path"], h["id"])] = h
+
+        blocks: list[str] = [
+            f'<patch_review_feedback proposal_id="{proposal_id}" summary="{(data.get("summary") or "").replace(chr(34), "")}">'
+        ]
+        for c in comments:
+            h_obj = hunk_lookup.get((c["file_path"], c["hunk_id"])) or {}
+            diff_excerpt = (h_obj.get("diff_text") or "")[:1200]
+            blocks.append(
+                f'  <review_comment file="{c["file_path"]}" hunk="{c["hunk_id"]}" header="{c.get("hunk_header", "")}" line="{c.get("line_hint", 1)}">\n'
+                f"    <diff_context>\n{diff_excerpt}\n    </diff_context>\n"
+                f"    <reviewer_instruction>{c['body']}</reviewer_instruction>\n"
+                f"  </review_comment>"
+            )
+        blocks.append("</patch_review_feedback>")
+        tail = extra_note.strip() or (
+            "Please revise the proposed changes to address every anchored review comment above "
+            "and stage an updated patch proposal."
+        )
+        prompt = "\n".join(blocks) + "\n\n" + tail
+        return {
+            "proposal_id": proposal_id,
+            "comment_count": len(comments),
+            "prompt": prompt,
+        }
