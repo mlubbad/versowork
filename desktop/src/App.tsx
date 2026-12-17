@@ -12,7 +12,7 @@ import { FeedbackModal } from "./components/FeedbackModal";
 import { ProjectHome } from "./components/ProjectHome";
 import { ProjectsPage } from "./components/ProjectsPage";
 import { SetInstructionsModal } from "./components/SetInstructionsModal";
-import { CodePanel } from "./components/CodePanel";
+import { CodeContextRail, CodeWorkspace } from "./components/CodeWorkspace";
 import { CoworkPanel } from "./components/CoworkPanel";
 import { type Command, CommandPalette } from "./components/CommandPalette";
 import {
@@ -40,7 +40,10 @@ import { type Drafts, getDraft, setDraft } from "./state/drafts";
 import { useAutoScroll } from "./state/useAutoScroll";
 import { STARTER_GROUPS } from "./state/starters";
 import { findArtifact, listArtifacts } from "./state/transcript";
-import { useCode } from "./state/useCode";
+import {
+  formatPromptWithAttachedContext,
+  useCodeWorkspace,
+} from "./state/useCodeWorkspace";
 import { useCowork } from "./state/useCowork";
 import { useConnectors } from "./state/useConnectors";
 import { BACKEND_ONLINE_EVENT } from "./state/useBackendHealth";
@@ -54,7 +57,7 @@ import { useProjectDetail, useProjects } from "./state/useProjects";
 import { useSchedules } from "./state/useSchedules";
 import { useSkills } from "./state/useSkills";
 import { useTheme } from "./state/useTheme";
-import { themeGlyph } from "./state/theme";
+import { resolveTheme, themeGlyph } from "./state/theme";
 
 export default function App() {
   // Chat settings model (contract §8): `active` is what the composer shows for the
@@ -90,7 +93,30 @@ export default function App() {
   // there's no native folder-picker plugin yet (that's a Tauri shell change, out of
   // scope here), so attach is a bare path prompt for now; swapping in a real dialog
   // later only touches attachWorkspace, not the harness components themselves.
-  const [workspace, setWorkspace] = useState<{ id: string; root: string; mode: WorkspaceMode } | null>(null);
+  // Per-session attached code workspaces so rapid A/B switching between two conversations
+  // never bleeds repository targets, editor buffers, or context selections across sessions.
+  const [activeSessionKey, setActiveSessionKey] = useState<string>("new");
+  const [convWorkspaces, setConvWorkspaces] = useState<
+    Record<string, { id: string; root: string; mode: WorkspaceMode } | null>
+  >({});
+  const workspace = convWorkspaces[activeSessionKey] ?? null;
+  const setWorkspaceForActive = useCallback(
+    (
+      updater:
+        | { id: string; root: string; mode: WorkspaceMode }
+        | null
+        | ((
+            prev: { id: string; root: string; mode: WorkspaceMode } | null,
+          ) => { id: string; root: string; mode: WorkspaceMode } | null),
+    ) => {
+      setConvWorkspaces((prevMap) => {
+        const cur = prevMap[activeSessionKey] ?? null;
+        const next = typeof updater === "function" ? updater(cur) : updater;
+        return { ...prevMap, [activeSessionKey]: next };
+      });
+    },
+    [activeSessionKey],
+  );
   // Projects is a full-page destination (list + per-project home), distinct from the
   // chat/code/cowork surface tabs. `projectsScreen` shows it; `projectDetail` is the
   // open project's id (null = the grid). Edit-details / instructions modals hang off it.
@@ -110,7 +136,6 @@ export default function App() {
   const pluginMgr = usePlugins();
   const skillsMgr = useSkills();
   const theme = useTheme();
-  const codeWs = useCode(proj.active ?? undefined, view === "code");
   const cowork = useCowork(
     { model: defaults.model, provider: defaults.provider, effort: defaults.effort, projectId: proj.active },
     view === "cowork",
@@ -126,24 +151,27 @@ export default function App() {
   // replace just this handler later. Mirrors the window.prompt affordance already used
   // for project text notes (see onAddText below).
   const attachWorkspace = useCallback(async () => {
+    if (view === "code") {
+      // Code view has its own inline repository opener right in the workspace stage.
+    }
     const path = window.prompt("Folder path to attach as a code workspace:");
     if (!path?.trim()) return;
     try {
       const ws = await workspaces.create(path.trim());
-      setWorkspace({ id: ws.id, root: ws.root, mode: "default" });
+      setWorkspaceForActive({ id: ws.id, root: ws.root, mode: "default" });
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "Couldn't attach that folder.");
     }
-  }, []);
+  }, [view, setWorkspaceForActive]);
 
   const workspaceControl: WorkspaceControlInfo = useMemo(
     () => ({
       current: workspace ? { root: workspace.root, mode: workspace.mode } : null,
       onAttach: () => void attachWorkspace(),
-      onModeChange: (mode) => setWorkspace((w) => (w ? { ...w, mode } : w)),
-      onDetach: () => setWorkspace(null),
+      onModeChange: (mode) => setWorkspaceForActive((w) => (w ? { ...w, mode } : w)),
+      onDetach: () => setWorkspaceForActive(null),
     }),
-    [workspace, attachWorkspace],
+    [workspace, attachWorkspace, setWorkspaceForActive],
   );
 
   const config = useMemo(
@@ -206,8 +234,64 @@ export default function App() {
   // dead id on every follow-up turn. The composer's own notice (state.workspaceDetached)
   // explains why to the user; this just stops repeating the mistake.
   useEffect(() => {
-    if (state.workspaceDetached) setWorkspace(null);
-  }, [state.workspaceDetached]);
+    if (state.workspaceDetached) setWorkspaceForActive(null);
+  }, [state.workspaceDetached, setWorkspaceForActive]);
+
+  // Keep activeSessionKey synchronized with current?.cid, migrating any draft ("new")
+  // workspace attachment to the newly minted conversation id on first send.
+  useEffect(() => {
+    const nextKey = current?.cid ?? "new";
+    if (nextKey !== activeSessionKey) {
+      if (activeSessionKey === "new" && nextKey !== "new") {
+        setConvWorkspaces((prev) => {
+          if (prev.new && !(nextKey in prev)) {
+            return { ...prev, [nextKey]: prev.new };
+          }
+          return prev;
+        });
+      }
+      setActiveSessionKey(nextKey);
+    }
+  }, [current?.cid, activeSessionKey]);
+
+  const isDarkTheme = useMemo(() => {
+    const sysDark =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    const resolved = resolveTheme(theme.pref, sysDark);
+    return resolved === "dark" || resolved === "glass-dark";
+  }, [theme.pref]);
+
+  const codeStudio = useCodeWorkspace({
+    active: view === "code",
+    sessionKey: activeSessionKey,
+    workspace: workspace ? { id: workspace.id, root: workspace.root } : null,
+    permissionMode: config.permissionMode,
+    model: active.model,
+    provider: active.provider,
+    transcript: state,
+    busy,
+    onAttachWorkspace: (ws) =>
+      setWorkspaceForActive((cur) => ({
+        id: ws.id,
+        root: ws.root,
+        mode: cur?.mode ?? "default",
+      })),
+    onDetachWorkspace: () => setWorkspaceForActive(null),
+  });
+
+  const sendWithCodeContext = useCallback(
+    (text: string, images?: string[]) => {
+      if (view === "code" && codeStudio.attachedContexts.length > 0) {
+        const enriched = formatPromptWithAttachedContext(text, codeStudio.attachedContexts);
+        codeStudio.clearAttachedContext();
+        void send(enriched, images);
+        return;
+      }
+      void send(text, images);
+    },
+    [view, codeStudio, send],
+  );
 
   // Restore a workspace's files to their state before a given message (RewindMenu).
   // Takes the workspaceId the CALLER supplies (Message.tsx passes the message's own
@@ -354,6 +438,8 @@ export default function App() {
     setProjectsScreen(false);
     setActiveProject(null);
     setIncognito(false);
+    setConvWorkspaces((prev) => ({ ...prev, new: null }));
+    setActiveSessionKey("new");
     newChat();
   }, [newChat, setActiveProject]);
   // An incognito chat: same fresh-draft flow, but nothing about it will persist.
@@ -361,6 +447,8 @@ export default function App() {
     setProjectsScreen(false);
     setActiveProject(null);
     setIncognito(true);
+    setConvWorkspaces((prev) => ({ ...prev, new: null }));
+    setActiveSessionKey("new");
     newChat();
   }, [newChat, setActiveProject]);
   const goView = useCallback((v: "chat" | "code" | "cowork") => {
@@ -467,12 +555,11 @@ export default function App() {
         void notify("VersoWork", "Your response is ready.");
       }
       if (view === "code") {
-        void codeWs.refresh();
-        codeWs.reopen();
+        void codeStudio.refreshWorkspace();
       }
     }
     prevBusy.current = busy;
-  }, [busy, view, codeWs]);
+  }, [busy, view, codeStudio]);
 
   // Follow streaming content; state.messages changes on each token so this stays pinned.
   const scroll = useAutoScroll<HTMLElement>([state.messages]);
@@ -757,20 +844,17 @@ export default function App() {
             onSwitchToChat={() => goView("chat")}
           />
         ) : (
-        <div className={`workarea ${view === "code" && state.messages.length > 0 ? "with-code" : ""}`}>
-          {/* Code home is composer-forward (hero); the tree+viewer appears once work starts. */}
-          {view === "code" && state.messages.length > 0 && (
-            <CodePanel
-              tree={codeWs.tree}
-              selected={codeWs.selected}
-              file={codeWs.file}
-              err={codeWs.err}
-              onOpen={codeWs.open}
-              onRefresh={codeWs.refresh}
+        <div className={`workarea ${view === "code" ? "with-code" : ""}`}>
+          {view === "code" && (
+            <CodeWorkspace
+              ctrl={codeStudio}
+              workspace={workspace ? { id: workspace.id, root: workspace.root } : null}
+              dark={isDarkTheme}
+              modelLabel={active.model}
             />
           )}
-          <div className="chat-col">
-        {state.messages.length === 0 ? (
+          <div className={`chat-col ${view === "code" ? "code-dock" : ""}`}>
+        {state.messages.length === 0 && view !== "code" ? (
           <main className="hero">
             <div className="hero-inner">
               <h1 className="hero-greet">
@@ -780,7 +864,7 @@ export default function App() {
               <div className="hero-composer">
                 <Composer
                   busy={busy}
-                  onSend={send}
+                  onSend={sendWithCodeContext}
                   onStop={stop}
                   skills={skillsMgr.list}
                 mcpPrompts={mcpPrompts}
@@ -815,6 +899,15 @@ export default function App() {
         <main className="transcript" ref={scroll.ref}>
           {family && family.nodes.length > 1 && (
             <BranchBar family={family} current={current?.cid ?? null} onSwitch={openFromRecents} />
+          )}
+          {view === "code" && state.messages.length === 0 && (
+            <div className="vw-dock-empty">
+              <h3>Code session</h3>
+              <p>
+                Open a repository on the left, select lines with <kbd className="vw-kbd">⌘L</kbd>,
+                and ask for a reviewable patch.
+              </p>
+            </div>
           )}
           {state.messages.map((m, i) =>
             m.role === "user" ? (
@@ -878,17 +971,30 @@ export default function App() {
           </button>
         )}
 
-        {state.messages.length > 0 && (
+        {(state.messages.length > 0 || view === "code") && (
           <footer className="footer">
+            {view === "code" && (
+              <CodeContextRail
+                items={codeStudio.attachedContexts}
+                totalChars={codeStudio.totalAttachedChars}
+                onRemove={codeStudio.removeAttachedContext}
+                onClear={codeStudio.clearAttachedContext}
+              />
+            )}
             <Composer
               busy={busy}
-              onSend={send}
+              onSend={sendWithCodeContext}
               onStop={stop}
               skills={skillsMgr.list}
                 mcpPrompts={mcpPrompts}
               draftKey={current?.cid ?? "new"}
               initialText={getDraft(drafts, current?.cid ?? "new")}
               onTextChange={(t) => setDrafts((d) => setDraft(d, current?.cid ?? "new", t))}
+              placeholder={
+                view === "code"
+                  ? "Describe the edit or review you want…"
+                  : "Write a message…"
+              }
               addMenu={addMenu}
               modelControl={modelControl}
               voice={voice}

@@ -4,7 +4,15 @@
 // semantics: thinking-block coalescing with elapsed labels, answer streaming,
 // per-call tool cards upserted by id, sources, and HITL approval prompts.
 
-import type { AgentEvent, ArtifactKind, PlanItem, ProducedFile, Source, Usage } from "../api/events";
+import type {
+  AgentEvent,
+  ArtifactKind,
+  PatchProposal,
+  PlanItem,
+  ProducedFile,
+  Source,
+  Usage,
+} from "../api/events";
 
 export interface ArtifactDoc {
   id: string;
@@ -98,6 +106,7 @@ export interface AssistantMessage {
   fileDiffs?: { id: string; diff: string }[];
   planItems?: PlanItem[];
   checkpointTurnId?: string;
+  proposals?: PatchProposal[];
 }
 
 export interface UserMessage {
@@ -538,6 +547,15 @@ export function applyEvent(prev: TranscriptState, ev: AgentEvent): TranscriptSta
     case "checkpoint":
       assistant.checkpointTurnId = ev.turn_id;
       return state;
+
+    case "patch_proposed": {
+      const existing = assistant.proposals ?? [];
+      const next = existing.some((p) => p.id === ev.proposal.id)
+        ? existing.map((p) => (p.id === ev.proposal.id ? ev.proposal : p))
+        : [...existing, ev.proposal];
+      assistant.proposals = next;
+      return state;
+    }
 
     case "workspace_detached":
       return { ...state, workspaceDetached: { workspaceId: ev.workspace_id, text: ev.text } };

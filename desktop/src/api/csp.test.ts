@@ -55,4 +55,11 @@ describe("Tauri CSP ↔ artifact preview runtime agreement", () => {
   it("font-src allows data: (mermaid/tailwind inline fonts)", () => {
     expect(directive("font-src")).toContain("data:");
   });
+
+  it("worker-src allows packaged Monaco Web Workers ('self' and blob:)", () => {
+    const workerSrc = directive("worker-src");
+    expect(workerSrc).toBeTruthy();
+    expect(workerSrc).toContain("'self'");
+    expect(workerSrc).toContain("blob:");
+  });
 });

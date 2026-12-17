@@ -80,3 +80,36 @@ export function modelDescriptor(model: string): string {
 export function modelShortLabel(model: string): string {
   return (model || "").split("/").pop() ?? model;
 }
+
+export interface OfflineCodingCapabilities {
+  chat: boolean;
+  tool_calls: boolean;
+  edit_review: boolean;
+  inline_completion: boolean;
+  embeddings: boolean;
+}
+
+// Offline capability heuristic mirroring backend/ocd_core/llm/catalog.py so the Code
+// workspace never overpromises inline completion or embeddings for standard BYOK models.
+export function offlineCodingCapabilities(model: string): OfflineCodingCapabilities {
+  const bare = ((model || "").split("/").pop() ?? "").toLowerCase();
+  const isEmbed = /text-embedding|nv-embed|nomic-embed|bge-/.test(bare);
+  if (isEmbed) {
+    return {
+      chat: false,
+      tool_calls: false,
+      edit_review: false,
+      inline_completion: false,
+      embeddings: true,
+    };
+  }
+  const noTools = /deepseek-reasoner/.test(bare);
+  const hasInline = /laguna|codestral|qwen2\.5-coder/.test(bare);
+  return {
+    chat: true,
+    tool_calls: !noTools,
+    edit_review: !noTools,
+    inline_completion: hasInline,
+    embeddings: false,
+  };
+}
