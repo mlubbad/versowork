@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from ocd_core import config, workspace_registry
+from ocd_core.harness.arena import ArenaRunner
 from ocd_core.harness.checkpoints import CheckpointStore
 from ocd_core.harness.external_cli import ExternalHarnessRunner, list_external_harnesses
 from ocd_core.harness.proposals import ProposalStore, StaleProposalError
@@ -43,6 +44,7 @@ router = APIRouter(prefix="/harness/workspaces")
 _RULE_PATTERN = re.compile(r"^([a-z_][a-z0-9_]*|\*)(\(.*\))?$")
 _test_runner: WorkspaceTestRunner | None = None
 _ext_runner: ExternalHarnessRunner | None = None
+_arena_runner: ArenaRunner | None = None
 
 
 def _require_ws(wid: str) -> dict:
@@ -78,6 +80,14 @@ def _external_runner() -> ExternalHarnessRunner:
     if _ext_runner is None or _ext_runner.data_root != root:
         _ext_runner = ExternalHarnessRunner(root)
     return _ext_runner
+
+
+def _arena() -> ArenaRunner:
+    global _arena_runner
+    root = Path(config.REPO_ROOT).resolve()
+    if _arena_runner is None or _arena_runner.data_root != root:
+        _arena_runner = ArenaRunner(root)
+    return _arena_runner
 
 
 class WorkspaceCreate(BaseModel):
@@ -592,3 +602,81 @@ def cancel_workspace_external_run(wid: str, run_id: str,
         return _external_runner().cancel_run(run_id, workspace_id=wid)
     except FileNotFoundError as e:
         raise HTTPException(404, str(e)) from e
+
+
+# --- 2-Contender Compare Solutions Arena in Isolated Worktrees (Merit-Only Ranking) ---
+
+
+class ArenaContenderInput(BaseModel):
+    kind: Literal["model", "external_cli"] = "model"
+    label: str = ""
+    provider: str | None = None
+    model: str = ""
+    effort: str = "Low"
+    harness_id: str | None = None
+
+
+class ArenaStartBody(BaseModel):
+    goal: str
+    contenders: list[ArenaContenderInput]
+    selection_context: str = ""
+    test_command: str | None = None
+    timeout_s: float = Field(default=180.0, ge=2.0, le=900.0)
+    wait: bool = False
+
+
+@router.get("/{wid}/arena")
+def list_workspace_arenas(wid: str, user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    return {"workspace_id": wid, "arenas": _arena().list_arenas(wid)}
+
+
+@router.post("/{wid}/arena")
+def start_workspace_arena(wid: str, body: ArenaStartBody,
+                          user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _arena().start_arena(
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            goal=body.goal,
+            contenders=[c.model_dump() for c in body.contenders],
+            selection_context=body.selection_context,
+            test_command=body.test_command,
+            protected_globs=ws.get("protected"),
+            timeout_s=body.timeout_s,
+            wait=body.wait,
+        )
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{wid}/arena/{arena_id}")
+def get_workspace_arena(wid: str, arena_id: str,
+                        user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _arena().get_arena(arena_id, workspace_id=wid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/arena/{arena_id}/adopt/{contender_id}")
+def adopt_workspace_arena_contender(wid: str, arena_id: str, contender_id: str,
+                                    user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _arena().adopt_contender(
+            arena_id,
+            contender_id,
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            proposal_store=_prop_store(),
+            protected_globs=ws.get("protected"),
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
