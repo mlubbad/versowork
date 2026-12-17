@@ -51,6 +51,9 @@ def has_key(provider_id: str | None = None) -> bool:
     without one, so here we report the actual override presence — it drives the
     settings badge ("token set" vs the ADC default), not any gating."""
     prov = get_provider(provider_id)
+    if prov.auth_mode == "subscription":
+        from . import subscriptions
+        return subscriptions.has_subscription(prov.id)
     if prov.requires_key or prov.key_optional:
         return bool(get_api_key(prov.id))
     return True

@@ -18,6 +18,9 @@ dependencies = [
   "google-cloud-bigquery",
   "google-auth",
   "chromadb",
+  # Pin tokenizers below 0.22 until chromadb's ONNXMiniLM_L6_V2 drops
+  # Tokenizer.enable_truncation() removed in tokenizers 0.22+.
+  "tokenizers>=0.15.0,<0.22.0",
   "pandas",
   "pdfplumber",
   # mcp.client.auth (OAuthClientProvider) is used by ocd_core.mcp_oauth and only

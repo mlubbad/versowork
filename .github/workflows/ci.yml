@@ -38,7 +38,7 @@ jobs:
           whls = glob.glob("/tmp/ocd-wheel/*.whl")
           assert len(whls) == 1, whls
           names = set(zipfile.ZipFile(whls[0]).namelist())
-          for req in ("ocd_core/agent.py", "ocd_core/harness/__init__.py", "ocd_core/harness/hooks.py", "ocd_core/harness/proposals.py", "ocd_core/harness/test_runner.py", "ocd_core/harness/workspace_ops.py", "ocd_core/harness/worktree_manager.py", "ocd_core/harness/external_cli.py", "ocd_core/harness/arena.py", "ocd_core/testing/__init__.py", "ocd_core/skill_tools.py", "app/main.py", "ocd_cli/cli.py"):
+          for req in ("ocd_core/agent.py", "ocd_core/llm/subscriptions.py", "ocd_core/harness/__init__.py", "ocd_core/harness/hooks.py", "ocd_core/harness/proposals.py", "ocd_core/harness/code_workbench.py", "ocd_core/harness/test_runner.py", "ocd_core/harness/workspace_ops.py", "ocd_core/harness/worktree_manager.py", "ocd_core/harness/external_cli.py", "ocd_core/harness/arena.py", "ocd_core/testing/__init__.py", "ocd_core/skill_tools.py", "app/main.py", "ocd_cli/cli.py"):
               assert req in names, f"Missing {req} from built wheel!"
           print("Wheel verified:", len(names), "entries")
           '

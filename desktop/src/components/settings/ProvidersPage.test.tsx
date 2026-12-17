@@ -21,8 +21,17 @@ vi.mock("../../api/client", () => ({
     setKey: vi.fn(),
     deleteKey: vi.fn(async () => ({ id: "vertex", has_key: false })),
     availableModels: vi.fn(async () => ({ id: "ollama", ...available })),
+    startOAuth: vi.fn(),
+    pollOAuth: vi.fn(),
+    completeOAuth: vi.fn(),
+    importLocalOAuth: vi.fn(),
+    disconnectOAuth: vi.fn(),
   },
   settings: { get: vi.fn(async () => ({ ...stored })), save: (p: object) => saveSpy(p) },
+}));
+
+vi.mock("../../platform", () => ({
+  openExternal: vi.fn(async () => true),
 }));
 
 const noop = () => {};
@@ -246,5 +255,100 @@ describe("ProvidersPage — large catalogs (search + cap)", () => {
       ));
     expect(onPick).toHaveBeenCalledWith("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b");
     expect(screen.queryByRole("button", { name: "retired/old-model" })).not.toBeInTheDocument();
+  });
+});
+
+describe("ProvidersPage — personal & team subscriptions (SKY-1182)", () => {
+  const CLAUDE_SUB = {
+    id: "claude-subscription",
+    label: "Claude Subscription (Pro / Max / Team)",
+    auth_mode: "subscription",
+    subscription: {
+      connected: false,
+      local_import_available: true,
+      local_import_source: "Claude Desktop / Claude Code Keychain",
+    },
+    is_local: false,
+    requires_key: true,
+    has_key: false,
+    default_model: "claude-sonnet-4-6",
+    models: ["claude-sonnet-4-6", "claude-opus-4-6"],
+    docs: "https://claude.ai",
+    is_default: false,
+  };
+
+  const CODEX_SUB = {
+    id: "openai-codex",
+    label: "ChatGPT / Codex Subscription (Plus / Pro / Team)",
+    auth_mode: "subscription",
+    subscription: {
+      connected: true,
+      email: "founder@sky-develop.net",
+      plan: "ChatGPT Pro",
+      source: "oauth_pkce",
+      local_import_available: true,
+      local_import_source: "~/.codex/auth.json",
+    },
+    is_local: false,
+    requires_key: true,
+    has_key: true,
+    default_model: "gpt-5.4",
+    models: ["gpt-5.4", "gpt-6-sol"],
+    docs: "https://chatgpt.com",
+    is_default: false,
+  };
+
+  it("renders subscription sign-in, 1-click local import, paste completion, device code, and disconnect", async () => {
+    const { providers } = await import("../../api/client");
+    const { openExternal } = await import("../../platform");
+    vi.mocked(providers.list).mockResolvedValue([{ ...CLAUDE_SUB }, { ...CODEX_SUB }, { ...OLLAMA }]);
+    vi.mocked(providers.startOAuth).mockResolvedValue({
+      flow_id: "flow-1",
+      provider_id: "claude-subscription",
+      mode: "paste_code",
+      auth_url: "https://claude.ai/oauth/authorize?client_id=test",
+      instructions: "Approve in browser and paste code#state below.",
+    });
+    vi.mocked(providers.completeOAuth).mockResolvedValue({
+      id: "claude-subscription",
+      has_key: true,
+      subscription: { connected: true, email: "dev@sky-develop.net", plan: "Claude Max" },
+    });
+    vi.mocked(providers.importLocalOAuth).mockResolvedValue({
+      id: "claude-subscription",
+      has_key: true,
+      subscription: { connected: true, email: "dev@sky-develop.net", plan: "Claude Pro" },
+    });
+    vi.mocked(providers.disconnectOAuth).mockResolvedValue({
+      id: "openai-codex",
+      has_key: false,
+      subscription: { connected: false },
+    });
+
+    render(<ProvidersPage active={active} onPick={noop} />);
+    expect(await screen.findByTestId("subscriptions-section-heading")).toBeInTheDocument();
+    expect(screen.getByTestId("sub-meta-openai-codex")).toHaveTextContent("founder@sky-develop.net · ChatGPT Pro");
+
+    // 1-click local import shows detected keychain source
+    const importBtn = screen.getByTestId("oauth-import-claude-subscription");
+    expect(importBtn).toHaveTextContent("Import Claude Desktop / Claude Code Keychain");
+    fireEvent.click(importBtn);
+    await waitFor(() => expect(providers.importLocalOAuth).toHaveBeenCalledWith("claude-subscription"));
+
+    // Sign in with browser opens system browser & exposes paste field
+    fireEvent.click(screen.getByTestId("oauth-signin-claude-subscription"));
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith("https://claude.ai/oauth/authorize?client_id=test"),
+    );
+    const codeInput = await screen.findByTestId("oauth-code-input-claude-subscription");
+    fireEvent.change(codeInput, { target: { value: "code99#state99" } });
+    fireEvent.click(screen.getByTestId("oauth-complete-claude-subscription"));
+    await waitFor(() =>
+      expect(providers.completeOAuth).toHaveBeenCalledWith("claude-subscription", "code99#state99", "flow-1"),
+    );
+
+    // Disconnect connected Codex account
+    fireEvent.click(screen.getByTestId("oauth-disconnect-openai-codex"));
+    await waitFor(() => expect(providers.disconnectOAuth).toHaveBeenCalledWith("openai-codex"));
   });
 });

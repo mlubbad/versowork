@@ -1,6 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { type ProviderInfo, providers, settings as settingsApi } from "../../api/client";
+import {
+  type OAuthFlowStart,
+  type ProviderInfo,
+  providers,
+  settings as settingsApi,
+} from "../../api/client";
+import { openExternal } from "../../platform";
 import { effectiveCatalog, pickerModels } from "../../state/modelMeta";
 import { Icon } from "../Icon";
 
@@ -39,6 +45,27 @@ export function ProvidersPage({
   // Big-catalog chip row state: the per-provider search needle + Show-all expansion.
   const [modelQuery, setModelQuery] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Subscription OAuth sign-in state per provider.
+  const [oauthFlows, setOauthFlows] = useState<Record<string, OAuthFlowStart>>({});
+  const [oauthCodeDraft, setOauthCodeDraft] = useState<Record<string, string>>({});
+  const [pasteOpen, setPasteOpen] = useState<Record<string, boolean>>({});
+  const [oauthBusy, setOauthBusy] = useState<string | null>(null);
+  const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+
+  function stopPoll(providerId: string) {
+    const t = pollTimers.current[providerId];
+    if (t) {
+      clearInterval(t);
+      delete pollTimers.current[providerId];
+    }
+  }
+
+  useEffect(() => {
+    const timers = pollTimers.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearInterval(t));
+    };
+  }, []);
 
   async function refresh() {
     try {
@@ -218,14 +245,465 @@ export function ProvidersPage({
     }
   }
 
+  async function beginSubscriptionSignIn(p: ProviderInfo, preferDeviceCode = false) {
+    setErr(null);
+    setOauthBusy(p.id);
+    stopPoll(p.id);
+    try {
+      const flow = await providers.startOAuth(p.id, {
+        open_browser: false,
+        prefer_device_code: preferDeviceCode,
+      });
+      setOauthFlows((prev) => ({ ...prev, [p.id]: flow }));
+      if (flow.mode === "paste_code") {
+        setPasteOpen((prev) => ({ ...prev, [p.id]: true }));
+      }
+      await openExternal(flow.auth_url);
+      if (flow.mode === "loopback" || flow.mode === "device_code") {
+        pollTimers.current[p.id] = setInterval(async () => {
+          try {
+            const st = await providers.pollOAuth(flow.flow_id);
+            if (st.status === "completed") {
+              stopPoll(p.id);
+              setOauthFlows((prev) => {
+                const copy = { ...prev };
+                delete copy[p.id];
+                return copy;
+              });
+              setPasteOpen((prev) => ({ ...prev, [p.id]: false }));
+              setProbe((pr) => ({
+                ...pr,
+                [p.id]: {
+                  ok: true,
+                  detail: st.account?.email
+                    ? `Signed in as ${st.account.email}.`
+                    : "Subscription account connected.",
+                },
+              }));
+              await refresh();
+            } else if (st.status === "error" || st.status === "cancelled") {
+              stopPoll(p.id);
+              if (st.detail) {
+                setProbe((pr) => ({ ...pr, [p.id]: { ok: false, detail: st.detail ?? "Sign-in failed." } }));
+              }
+            }
+          } catch {
+            /* transient poll error */
+          }
+        }, 1600);
+      }
+    } catch (e) {
+      setProbe((pr) => ({ ...pr, [p.id]: { ok: false, detail: String(e) } }));
+    } finally {
+      setOauthBusy(null);
+    }
+  }
+
+  async function completeSubscriptionPaste(p: ProviderInfo) {
+    const raw = (oauthCodeDraft[p.id] ?? "").trim();
+    if (!raw) return;
+    setErr(null);
+    setOauthBusy(p.id);
+    try {
+      const res = await providers.completeOAuth(p.id, raw, oauthFlows[p.id]?.flow_id ?? null);
+      stopPoll(p.id);
+      setOauthCodeDraft((prev) => ({ ...prev, [p.id]: "" }));
+      setOauthFlows((prev) => {
+        const copy = { ...prev };
+        delete copy[p.id];
+        return copy;
+      });
+      setPasteOpen((prev) => ({ ...prev, [p.id]: false }));
+      setProbe((pr) => ({
+        ...pr,
+        [p.id]: {
+          ok: true,
+          detail: res.subscription?.email
+            ? `Signed in as ${res.subscription.email}.`
+            : "Subscription connected.",
+        },
+      }));
+      await refresh();
+    } catch (e) {
+      setProbe((pr) => ({ ...pr, [p.id]: { ok: false, detail: String(e) } }));
+    } finally {
+      setOauthBusy(null);
+    }
+  }
+
+  async function importLocalSubscription(p: ProviderInfo) {
+    setErr(null);
+    setOauthBusy(p.id);
+    try {
+      const res = await providers.importLocalOAuth(p.id);
+      stopPoll(p.id);
+      setProbe((pr) => ({
+        ...pr,
+        [p.id]: {
+          ok: true,
+          detail: res.subscription?.email
+            ? `Imported local session (${res.subscription.email}).`
+            : `Imported local session (${res.subscription?.source ?? "connected"}).`,
+        },
+      }));
+      await refresh();
+    } catch (e) {
+      setProbe((pr) => ({ ...pr, [p.id]: { ok: false, detail: String(e) } }));
+    } finally {
+      setOauthBusy(null);
+    }
+  }
+
+  async function disconnectSubscription(p: ProviderInfo) {
+    setErr(null);
+    setOauthBusy(p.id);
+    stopPoll(p.id);
+    try {
+      await providers.disconnectOAuth(p.id);
+      setOauthFlows((prev) => {
+        const copy = { ...prev };
+        delete copy[p.id];
+        return copy;
+      });
+      setProbe((pr) => ({ ...pr, [p.id]: { ok: true, detail: "Disconnected subscription account." } }));
+      await refresh();
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setOauthBusy(null);
+    }
+  }
+
+  const subscriptionProviders = list.filter((p) => p.auth_mode === "subscription");
+  const keyProviders = list.filter((p) => p.auth_mode !== "subscription");
+
+  function renderProviderRow(p: ProviderInfo) {
+    const isSub = p.auth_mode === "subscription";
+    const sub = p.subscription;
+    const flow = oauthFlows[p.id];
+    const showPaste = Boolean(pasteOpen[p.id] || flow);
+    const cat = catalogFor(p);
+    const q = (modelQuery[p.id] ?? "").trim().toLowerCase();
+    const matches = q ? cat.filter((m) => m.toLowerCase().includes(q)) : cat;
+    const isCapped = !q && !expanded[p.id] && matches.length > MODEL_CHIP_CAP;
+    const chips = isCapped ? matches.slice(0, MODEL_CHIP_CAP) : matches;
+
+    return (
+      <li key={p.id} className={p.id === active.provider ? "active" : ""} data-testid={`provider-card-${p.id}`}>
+        <div className="provider-row">
+          <span className="provider-label">
+            {p.label} {p.is_local && <em>(local)</em>}
+          </span>
+          <span className="provider-row-right">
+            <button
+              className="provider-test"
+              disabled={loading === p.id || (p.requires_key && !p.has_key)}
+              onClick={() => void loadModels(p)}
+              title="Load this provider's available models from its endpoint"
+            >
+              {loading === p.id ? "Loading…" : "Load models"}
+            </button>
+            <button
+              className="provider-test"
+              disabled={probing === p.id || (p.requires_key && !p.has_key)}
+              onClick={() => void testProvider(p.id)}
+              title="Test the connection"
+            >
+              {probing === p.id ? "Testing…" : "Test"}
+            </button>
+            <span className={`key-badge ${p.has_key ? "ok" : "missing"}`}>
+              {isSub
+                ? p.has_key
+                  ? "connected"
+                  : "not signed in"
+                : p.requires_key
+                  ? p.has_key
+                    ? "key set"
+                    : "no key"
+                  : p.key_optional
+                    ? p.has_key
+                      ? "token set"
+                      : "cloud auth"
+                    : "no key needed"}
+            </span>
+          </span>
+        </div>
+        {probe[p.id] && (
+          <div className={`provider-probe ${probe[p.id].ok ? "ok" : "err"}`}>
+            {probe[p.id].ok ? "✓ " : "✕ "}
+            {probe[p.id].detail}
+          </div>
+        )}
+        {isSub ? (
+          <div className="subscription-box">
+            {p.has_key && sub?.connected && (
+              <div className="subscription-meta" data-testid={`sub-meta-${p.id}`}>
+                <span>
+                  {[sub.email, sub.plan, sub.source].filter(Boolean).join(" · ") || "Active subscription"}
+                </span>
+                <button
+                  type="button"
+                  className="provider-test"
+                  disabled={oauthBusy === p.id}
+                  onClick={() => void disconnectSubscription(p)}
+                  data-testid={`oauth-disconnect-${p.id}`}
+                >
+                  Disconnect
+                </button>
+              </div>
+            )}
+            <div className="subscription-bar">
+              <button
+                type="button"
+                className="subscription-btn-primary"
+                disabled={oauthBusy === p.id}
+                onClick={() => void beginSubscriptionSignIn(p, false)}
+                data-testid={`oauth-signin-${p.id}`}
+              >
+                {p.has_key ? "Reconnect in browser" : "Sign in with browser"}
+              </button>
+              {p.id === "openai-codex" && (
+                <button
+                  type="button"
+                  className="provider-test"
+                  disabled={oauthBusy === p.id}
+                  onClick={() => void beginSubscriptionSignIn(p, true)}
+                  data-testid="oauth-device-openai-codex"
+                >
+                  Device code
+                </button>
+              )}
+              <button
+                type="button"
+                className="provider-test"
+                disabled={oauthBusy === p.id}
+                onClick={() => void importLocalSubscription(p)}
+                title={
+                  sub?.local_import_source
+                    ? `Import existing login from ${sub.local_import_source}`
+                    : "Import an existing local CLI or desktop login on this machine"
+                }
+                data-testid={`oauth-import-${p.id}`}
+              >
+                {sub?.local_import_available && sub.local_import_source
+                  ? `Import ${sub.local_import_source}`
+                  : "Import local login"}
+              </button>
+              <button
+                type="button"
+                className="provider-test"
+                onClick={() => setPasteOpen((prev) => ({ ...prev, [p.id]: !showPaste }))}
+                data-testid={`oauth-toggle-paste-${p.id}`}
+              >
+                {p.id === "claude-subscription" ? "Paste code or setup-token" : "Paste callback URL"}
+              </button>
+            </div>
+            {flow && (
+              <div className="subscription-flow-box" data-testid={`oauth-flow-${p.id}`}>
+                <p className="subscription-flow-hint">{flow.instructions}</p>
+                {flow.user_code && (
+                  <div className="subscription-device-row">
+                    <code className="subscription-device-code">{flow.user_code}</code>
+                    <button
+                      type="button"
+                      className="provider-test"
+                      onClick={() => void navigator.clipboard?.writeText(flow.user_code ?? "")}
+                    >
+                      Copy code
+                    </button>
+                  </div>
+                )}
+                <div className="subscription-flow-links">
+                  <button
+                    type="button"
+                    className="provider-test"
+                    onClick={() => void openExternal(flow.auth_url)}
+                  >
+                    Open authorization page again
+                  </button>
+                </div>
+              </div>
+            )}
+            {showPaste && (
+              <div className="key-entry">
+                <input
+                  type="password"
+                  placeholder={
+                    p.id === "claude-subscription"
+                      ? "Paste code#state from claude.ai or sk-ant-oat… setup-token"
+                      : "Paste callback URL (http://localhost…/?code=…)"
+                  }
+                  aria-label={`${p.label} authorization code or token`}
+                  value={oauthCodeDraft[p.id] ?? ""}
+                  onChange={(e) => setOauthCodeDraft((d) => ({ ...d, [p.id]: e.target.value }))}
+                  data-testid={`oauth-code-input-${p.id}`}
+                />
+                <button
+                  type="button"
+                  disabled={oauthBusy === p.id || !(oauthCodeDraft[p.id] ?? "").trim()}
+                  onClick={() => void completeSubscriptionPaste(p)}
+                  data-testid={`oauth-complete-${p.id}`}
+                >
+                  Connect
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          (p.requires_key || p.key_optional) && (
+            <div className="key-entry">
+              <input
+                type="password"
+                placeholder={
+                  p.key_optional
+                    ? `${p.label} access token (optional)`
+                    : p.has_key
+                      ? `•••••••• (${p.label} key saved in keychain, paste to replace)`
+                      : `${p.label} API key`
+                }
+                aria-label={p.key_optional ? `${p.label} access token (optional)` : `${p.label} API key`}
+                value={keyDraft[p.id] ?? ""}
+                onChange={(e) => setKeyDraft((d) => ({ ...d, [p.id]: e.target.value }))}
+              />
+              <button onClick={() => saveKey(p.id)} disabled={!(keyDraft[p.id] ?? "").trim()}>
+                Save
+              </button>
+              {p.key_optional && p.has_key && (
+                <button
+                  onClick={() => void clearKey(p.id)}
+                  title="Remove the stored token and go back to Google Cloud ADC"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )
+        )}
+        {p.key_hint && <p className="key-hint">{p.key_hint}</p>}
+        {cat.length >= MODEL_SEARCH_MIN && (
+          <div className="model-tools">
+            <span className="model-search">
+              <Icon name="search" size={12} />
+              <input
+                value={modelQuery[p.id] ?? ""}
+                onChange={(e) => setModelQuery((d) => ({ ...d, [p.id]: e.target.value }))}
+                placeholder={`Search ${cat.length} models…`}
+                aria-label={`Search ${p.label} models`}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+              />
+              {q && (
+                <button
+                  className="model-search-clear"
+                  aria-label={`Clear ${p.label} model search`}
+                  title="Clear"
+                  onClick={() => setModelQuery((d) => ({ ...d, [p.id]: "" }))}
+                >
+                  <Icon name="x" size={11} />
+                </button>
+              )}
+            </span>
+            <span className="model-count" aria-live="polite">
+              {q ? `${matches.length} of ${cat.length} match` : `${cat.length} models`}
+            </span>
+          </div>
+        )}
+        <div className="model-row">
+          {chips.map((m) => {
+            const isActive = p.id === active.provider && m === active.model;
+            const isShown = shown(p, m);
+            const isCustom = (custom[p.id] ?? []).includes(m);
+            return (
+              <span
+                key={m}
+                className={`model-chip ${isActive ? "active" : ""} ${isShown ? "" : "off"} ${isCustom ? "custom" : ""}`}
+              >
+                <button
+                  className="model-pick"
+                  onClick={() => onPick(p.id, m)}
+                  disabled={p.requires_key && !p.has_key}
+                >
+                  {m}
+                </button>
+                <button
+                  className="model-vis"
+                  role="switch"
+                  aria-checked={isShown}
+                  aria-label={`Show ${m} in the chat model picker`}
+                  title={isShown ? "Shown in the chat model picker: click to hide" : "Hidden from the chat model picker: click to show"}
+                  onClick={() => toggleShown(p, m)}
+                >
+                  <Icon name="eye" size={12} />
+                </button>
+                <button
+                  className="model-del"
+                  aria-label={`Remove ${m} from ${p.label}`}
+                  title="Remove this model"
+                  onClick={() => removeModel(p, m)}
+                >
+                  <Icon name="x" size={11} />
+                </button>
+              </span>
+            );
+          })}
+          {q && matches.length === 0 && (
+            <span className="model-none">No models match “{(modelQuery[p.id] ?? "").trim()}”.</span>
+          )}
+          {isCapped && (
+            <button
+              className="model-more"
+              onClick={() => setExpanded((d) => ({ ...d, [p.id]: true }))}
+            >
+              Show all {matches.length} models
+            </button>
+          )}
+          {!q && expanded[p.id] && matches.length > MODEL_CHIP_CAP && (
+            <button
+              className="model-more"
+              onClick={() => setExpanded((d) => ({ ...d, [p.id]: false }))}
+            >
+              Show fewer
+            </button>
+          )}
+          <form
+            className="model-add"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addModel(p, modelDraft[p.id] ?? "");
+            }}
+          >
+            <input
+              value={modelDraft[p.id] ?? ""}
+              onChange={(e) => setModelDraft((d) => ({ ...d, [p.id]: e.target.value }))}
+              placeholder="Add model…"
+              aria-label={`Add a custom model to ${p.label}`}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+            <button
+              type="submit"
+              className="model-add-btn"
+              disabled={!(modelDraft[p.id] ?? "").trim()}
+              aria-label={`Add model to ${p.label}`}
+              title="Add this model"
+            >
+              <Icon name="plus" size={12} />
+            </button>
+          </form>
+        </div>
+      </li>
+    );
+  }
+
   return (
     <>
       {err && <div className="settings-err">{err}</div>}
       <p className="settings-hint">
-        Bring your own key — pick any OpenAI-compatible provider. Keys are stored in the OS
-        keychain and never read back. Click a model to use it now; add any model name your
-        provider accepts, remove ones you don't use (×), and the eye chooses which appear in
-        the chat's model picker.
+        Sign in with your own Claude, ChatGPT Codex, or Google Gemini subscription, or bring your
+        own API key for any OpenAI-compatible provider. All tokens and keys are stored in the OS
+        keychain and never read back.
       </p>
       {listLoading && list.length === 0 && (
         <div className="settings-loading" role="status" aria-live="polite">
@@ -233,201 +711,24 @@ export function ProvidersPage({
           Loading providers…
         </div>
       )}
-      <ul className="provider-list">
-        {list.map((p) => {
-          const cat = catalogFor(p);
-          const q = (modelQuery[p.id] ?? "").trim().toLowerCase();
-          const matches = q ? cat.filter((m) => m.toLowerCase().includes(q)) : cat;
-          const isCapped = !q && !expanded[p.id] && matches.length > MODEL_CHIP_CAP;
-          const chips = isCapped ? matches.slice(0, MODEL_CHIP_CAP) : matches;
-          return (
-          <li key={p.id} className={p.id === active.provider ? "active" : ""}>
-            <div className="provider-row">
-              <span className="provider-label">
-                {p.label} {p.is_local && <em>(local)</em>}
-              </span>
-              <span className="provider-row-right">
-                <button
-                  className="provider-test"
-                  disabled={loading === p.id || (p.requires_key && !p.has_key)}
-                  onClick={() => void loadModels(p)}
-                  title="Load this provider's available models from its endpoint"
-                >
-                  {loading === p.id ? "Loading…" : "Load models"}
-                </button>
-                <button
-                  className="provider-test"
-                  disabled={probing === p.id || (p.requires_key && !p.has_key)}
-                  onClick={() => void testProvider(p.id)}
-                  title="Test the connection"
-                >
-                  {probing === p.id ? "Testing…" : "Test"}
-                </button>
-                <span className={`key-badge ${p.has_key ? "ok" : "missing"}`}>
-                  {p.requires_key
-                    ? p.has_key
-                      ? "key set"
-                      : "no key"
-                    : p.key_optional
-                      ? p.has_key
-                        ? "token set"
-                        : "cloud auth"
-                      : "no key needed"}
-                </span>
-              </span>
-            </div>
-            {probe[p.id] && (
-              <div className={`provider-probe ${probe[p.id].ok ? "ok" : "err"}`}>
-                {probe[p.id].ok ? "✓ " : "✕ "}
-                {probe[p.id].detail}
-              </div>
-            )}
-            {(p.requires_key || p.key_optional) && (
-              <div className="key-entry">
-                <input
-                  type="password"
-                  placeholder={
-                    p.key_optional
-                      ? `${p.label} access token (optional)`
-                      : p.has_key
-                        ? `•••••••• (${p.label} key saved in keychain — paste to replace)`
-                        : `${p.label} API key`
-                  }
-                  aria-label={p.key_optional ? `${p.label} access token (optional)` : `${p.label} API key`}
-                  value={keyDraft[p.id] ?? ""}
-                  onChange={(e) => setKeyDraft((d) => ({ ...d, [p.id]: e.target.value }))}
-                />
-                <button onClick={() => saveKey(p.id)} disabled={!(keyDraft[p.id] ?? "").trim()}>
-                  Save
-                </button>
-                {p.key_optional && p.has_key && (
-                  <button
-                    onClick={() => void clearKey(p.id)}
-                    title="Remove the stored token and go back to Google Cloud ADC"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            )}
-            {p.key_hint && <p className="key-hint">{p.key_hint}</p>}
-            {cat.length >= MODEL_SEARCH_MIN && (
-              <div className="model-tools">
-                <span className="model-search">
-                  <Icon name="search" size={12} />
-                  <input
-                    value={modelQuery[p.id] ?? ""}
-                    onChange={(e) => setModelQuery((d) => ({ ...d, [p.id]: e.target.value }))}
-                    placeholder={`Search ${cat.length} models…`}
-                    aria-label={`Search ${p.label} models`}
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                  />
-                  {q && (
-                    <button
-                      className="model-search-clear"
-                      aria-label={`Clear ${p.label} model search`}
-                      title="Clear"
-                      onClick={() => setModelQuery((d) => ({ ...d, [p.id]: "" }))}
-                    >
-                      <Icon name="x" size={11} />
-                    </button>
-                  )}
-                </span>
-                <span className="model-count" aria-live="polite">
-                  {q ? `${matches.length} of ${cat.length} match` : `${cat.length} models`}
-                </span>
-              </div>
-            )}
-            <div className="model-row">
-              {chips.map((m) => {
-                const isActive = p.id === active.provider && m === active.model;
-                const isShown = shown(p, m);
-                const isCustom = (custom[p.id] ?? []).includes(m);
-                return (
-                  <span
-                    key={m}
-                    className={`model-chip ${isActive ? "active" : ""} ${isShown ? "" : "off"} ${isCustom ? "custom" : ""}`}
-                  >
-                    <button
-                      className="model-pick"
-                      onClick={() => onPick(p.id, m)}
-                      disabled={p.requires_key && !p.has_key}
-                    >
-                      {m}
-                    </button>
-                    <button
-                      className="model-vis"
-                      role="switch"
-                      aria-checked={isShown}
-                      aria-label={`Show ${m} in the chat model picker`}
-                      title={isShown ? "Shown in the chat model picker — click to hide" : "Hidden from the chat model picker — click to show"}
-                      onClick={() => toggleShown(p, m)}
-                    >
-                      <Icon name="eye" size={12} />
-                    </button>
-                    <button
-                      className="model-del"
-                      aria-label={`Remove ${m} from ${p.label}`}
-                      title="Remove this model"
-                      onClick={() => removeModel(p, m)}
-                    >
-                      <Icon name="x" size={11} />
-                    </button>
-                  </span>
-                );
-              })}
-              {q && matches.length === 0 && (
-                <span className="model-none">No models match “{(modelQuery[p.id] ?? "").trim()}”.</span>
-              )}
-              {isCapped && (
-                <button
-                  className="model-more"
-                  onClick={() => setExpanded((d) => ({ ...d, [p.id]: true }))}
-                >
-                  Show all {matches.length} models
-                </button>
-              )}
-              {!q && expanded[p.id] && matches.length > MODEL_CHIP_CAP && (
-                <button
-                  className="model-more"
-                  onClick={() => setExpanded((d) => ({ ...d, [p.id]: false }))}
-                >
-                  Show fewer
-                </button>
-              )}
-              <form
-                className="model-add"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  addModel(p, modelDraft[p.id] ?? "");
-                }}
-              >
-                <input
-                  value={modelDraft[p.id] ?? ""}
-                  onChange={(e) => setModelDraft((d) => ({ ...d, [p.id]: e.target.value }))}
-                  placeholder="Add model…"
-                  aria-label={`Add a custom model to ${p.label}`}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                />
-                <button
-                  type="submit"
-                  className="model-add-btn"
-                  disabled={!(modelDraft[p.id] ?? "").trim()}
-                  aria-label={`Add model to ${p.label}`}
-                  title="Add this model"
-                >
-                  <Icon name="plus" size={12} />
-                </button>
-              </form>
-            </div>
-          </li>
-          );
-        })}
-      </ul>
+      {subscriptionProviders.length > 0 && (
+        <>
+          <div className="provider-section-title" data-testid="subscriptions-section-heading">
+            Personal & team subscriptions
+          </div>
+          <ul className="provider-list">
+            {subscriptionProviders.map((p) => renderProviderRow(p))}
+          </ul>
+          {keyProviders.length > 0 && (
+            <div className="provider-section-title">API keys & local servers</div>
+          )}
+        </>
+      )}
+      {keyProviders.length > 0 && (
+        <ul className="provider-list">
+          {keyProviders.map((p) => renderProviderRow(p))}
+        </ul>
+      )}
     </>
   );
 }
