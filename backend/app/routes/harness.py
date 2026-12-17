@@ -26,6 +26,12 @@ from ocd_core.harness.workspace_ops import (
     search_workspace,
     write_workspace_file,
 )
+from ocd_core.harness.worktree_manager import (
+    WorktreeCleanupBlockedError,
+    WorktreeError,
+    WorktreeManager,
+    WorktreeMergeConflictError,
+)
 from pydantic import BaseModel, Field
 
 from ..deps import current_user
@@ -57,6 +63,10 @@ def _runner() -> WorkspaceTestRunner:
     if _test_runner is None or _test_runner.worktree_base != base:
         _test_runner = WorkspaceTestRunner(base)
     return _test_runner
+
+
+def _wt_manager() -> WorktreeManager:
+    return WorktreeManager(config.REPO_ROOT)
 
 
 class WorkspaceCreate(BaseModel):
@@ -395,3 +405,114 @@ def restore_checkpoint(wid: str, turn_id: str, body: RestoreBody,
         raise HTTPException(404, "no such checkpoint for this workspace")
     detail = store.restore_detailed(turn_id, ws["root"], what=body.what, force=body.force)
     return {"ok": True, **detail}
+
+
+# --- Persistent Per-Session Git Worktrees, 4-Gate Preflight, & Hook-Safe Git/PR ---
+
+
+class WorktreeCreateBody(BaseModel):
+    label: str = ""
+    session_id: str | None = None
+    base_ref: str | None = None
+
+
+class WorktreeCommitBody(BaseModel):
+    message: str
+
+
+class WorktreeIntegrateBody(BaseModel):
+    mode: Literal["proposal", "merge", "pr"] = "proposal"
+    title: str = ""
+    body: str = ""
+    draft: bool = False
+
+
+class WorktreeRemoveBody(BaseModel):
+    force: bool = False
+
+
+@router.get("/{wid}/worktrees")
+def list_session_worktrees(wid: str, include_removed: bool = False,
+                           user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    return {"workspace_id": wid, "worktrees": _wt_manager().list_worktrees(wid, include_removed=include_removed)}
+
+
+@router.post("/{wid}/worktrees")
+def create_session_worktree(wid: str, body: WorktreeCreateBody,
+                            user: str = Depends(current_user)) -> dict[str, Any]:
+    ws = _require_ws(wid)
+    try:
+        return _wt_manager().create_worktree(
+            workspace_id=wid,
+            workspace_root=ws["root"],
+            label=body.label,
+            session_id=body.session_id,
+            base_ref=body.base_ref,
+        )
+    except WorktreeError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{wid}/worktrees/{wt_id}/preflight")
+def preflight_session_worktree(wid: str, wt_id: str,
+                               user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _wt_manager().preflight(wt_id, workspace_id=wid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/{wid}/worktrees/{wt_id}/commit")
+def commit_session_worktree(wid: str, wt_id: str, body: WorktreeCommitBody,
+                            user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _wt_manager().commit_worktree(wt_id, message=body.message, workspace_id=wid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/{wid}/worktrees/{wt_id}/integrate")
+def integrate_session_worktree(wid: str, wt_id: str, body: WorktreeIntegrateBody,
+                               user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _wt_manager().integrate_worktree(
+            wt_id,
+            mode=body.mode,
+            workspace_id=wid,
+            proposal_store=_prop_store(),
+            title=body.title,
+            body=body.body,
+            draft=body.draft,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except WorktreeMergeConflictError as e:
+        raise HTTPException(
+            409,
+            {"code": "merge_conflict", "detail": str(e), "conflicts": e.conflicts, "output": e.raw_output},
+        ) from e
+    except (WorktreeError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/{wid}/worktrees/{wt_id}/remove")
+def remove_session_worktree(wid: str, wt_id: str, body: WorktreeRemoveBody,
+                            user: str = Depends(current_user)) -> dict[str, Any]:
+    _require_ws(wid)
+    try:
+        return _wt_manager().remove_worktree(wt_id, workspace_id=wid, force=body.force)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except WorktreeCleanupBlockedError as e:
+        raise HTTPException(
+            409,
+            {"code": "cleanup_blocked", "detail": str(e), "preflight": e.preflight},
+        ) from e
+    except WorktreeError as e:
+        raise HTTPException(400, str(e)) from e
