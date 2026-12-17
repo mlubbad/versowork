@@ -146,6 +146,17 @@ export interface PatchProposalFile {
   hunks: PatchHunk[];
 }
 
+export interface ProposalReviewComment {
+  id: string;
+  proposal_id: string;
+  file_path: string;
+  hunk_id: string;
+  hunk_header: string;
+  line_hint: number;
+  body: string;
+  created_at: number;
+}
+
 export interface PatchProposal {
   id: string;
   workspace_id: string;
@@ -158,4 +169,5 @@ export interface PatchProposal {
   checkpoint_id?: string | null;
   has_stale?: boolean;
   files: PatchProposalFile[];
+  comments?: ProposalReviewComment[];
 }

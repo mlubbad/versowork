@@ -17,6 +17,7 @@ import {
   ParallelAgentsInboxView,
   WorktreeGitDrawer,
 } from "./CodePhase2Views";
+import { BtwSideChatDrawer, CodeWorkbenchDock } from "./CodeWorkbenchDock";
 import { Icon } from "./Icon";
 
 export type CodeWorkspaceController = ReturnType<typeof useCodeWorkspace>;
@@ -50,6 +51,7 @@ export function CodeWorkspace({
   modelLabel,
   providerLabel = "",
   cowork,
+  onDispatchPrompt,
 }: {
   ctrl: CodeWorkspaceController;
   workspace: { id: string; root: string } | null;
@@ -57,20 +59,28 @@ export function CodeWorkspace({
   modelLabel: string;
   providerLabel?: string;
   cowork?: CoworkBridgeProps;
+  onDispatchPrompt?: (prompt: string) => void;
 }) {
   const [repoInput, setRepoInput] = useState("");
   const [treeFilter, setTreeFilter] = useState("");
   const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
   const [quickSel, setQuickSel] = useState(0);
+  const [commentingHunkId, setCommentingHunkId] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState("");
   const quickModalRef = useRef<HTMLDivElement>(null);
 
-  // Global Cmd/Ctrl+P inside Code workspace + layered Escape dismissal (Quick Open -> Worktree Drawer)
+  // Global Cmd/Ctrl+P & Cmd/Ctrl+J inside Code workspace + layered Escape dismissal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p" && workspace) {
         e.preventDefault();
         setQuickSel(0);
         ctrl.setQuickOpenVisible((v) => !v);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j" && workspace) {
+        e.preventDefault();
+        ctrl.setTestDrawerOpen((v) => !v);
         return;
       }
       if (e.key === "Escape") {
@@ -80,6 +90,12 @@ export function CodeWorkspace({
           e.stopPropagation();
           e.preventDefault();
           ctrl.setQuickOpenVisible(false);
+          return;
+        }
+        if (ctrl.btwOpen) {
+          e.stopPropagation();
+          e.preventDefault();
+          ctrl.setBtwOpen(false);
           return;
         }
         if (worktreeDrawerOpen) {
@@ -246,12 +262,39 @@ export function CodeWorkspace({
                 type="button"
                 className={`vw-bar-btn ${ctrl.testDrawerOpen ? "active" : ""}`}
                 onClick={() => ctrl.setTestDrawerOpen((v) => !v)}
+                data-testid="toggle-workbench-btn"
               >
-                <Icon name="check" size={14} />
-                <span>Tests</span>
-                {ctrl.testRun && (
-                  <span className={`vw-status-dot ${ctrl.testRun.status}`} aria-hidden="true" />
+                <Icon name="code" size={14} />
+                <span>Workbench</span>
+                <kbd className="vw-kbd">⌘J</kbd>
+                {(ctrl.testRun?.status === "running" ||
+                  ctrl.workbenchProcesses.some((p) => p.status === "running")) && (
+                  <span className="vw-status-dot running" aria-hidden="true" />
                 )}
+              </button>
+              {ctrl.trustAudit && ctrl.trustAudit.status !== "clean" && (
+                <button
+                  type="button"
+                  className="vw-bar-btn danger"
+                  onClick={() => {
+                    ctrl.setWorkbenchTab("memory");
+                    ctrl.setTestDrawerOpen(true);
+                  }}
+                  data-testid="topbar-trust-alert-btn"
+                >
+                  <Icon name="shield" size={13} />
+                  <span>Shield ({ctrl.trustAudit.findings.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`vw-bar-btn ${ctrl.btwOpen ? "active" : ""}`}
+                onClick={() => ctrl.setBtwOpen((v) => !v)}
+                data-testid="toggle-btw-btn"
+                title="Ephemeral read-only side question (/btw)"
+              >
+                <Icon name="bulb" size={13} />
+                <span>/btw</span>
               </button>
             </>
           ) : (
@@ -314,8 +357,14 @@ export function CodeWorkspace({
       )}
 
       {workspace && worktreeDrawerOpen && (
-        <WorktreeGitDrawer ctrl={ctrl} onClose={() => setWorktreeDrawerOpen(false)} />
+        <WorktreeGitDrawer
+          ctrl={ctrl}
+          onClose={() => setWorktreeDrawerOpen(false)}
+          onDispatchPrompt={onDispatchPrompt}
+        />
       )}
+
+      {workspace && ctrl.btwOpen && <BtwSideChatDrawer ctrl={ctrl} />}
 
       {!workspace ? (
         <div className="vw-open-stage">
@@ -622,6 +671,24 @@ export function CodeWorkspace({
                             >
                               Verify in worktree
                             </button>
+                            {(ctrl.activeProposal.comments?.length ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                className="vw-bar-btn"
+                                onClick={() => {
+                                  void ctrl
+                                    .requestProposalRevisionPrompt(ctrl.activeProposal!.id)
+                                    .then((prompt) => {
+                                      if (prompt && onDispatchPrompt) {
+                                        onDispatchPrompt(prompt);
+                                      }
+                                    });
+                                }}
+                                data-testid="request-revision-btn"
+                              >
+                                Request Revision ({ctrl.activeProposal.comments?.length ?? 0})
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="vw-bar-btn"
@@ -725,24 +792,102 @@ export function CodeWorkspace({
                           )}
                           {reviewFile.hunks.map((h) => {
                             const checked = Boolean(ctrl.acceptedHunks[h.id]) && !h.stale;
+                            const hunkComments = (ctrl.activeProposal?.comments ?? []).filter(
+                              (c) => c.file_path === reviewFile.path && c.hunk_id === h.id,
+                            );
+                            const isCommenting = commentingHunkId === h.id;
                             return (
                               <div
                                 key={h.id}
                                 className={`vw-hunk-card ${checked ? "accepted" : "skipped"} ${h.stale ? "stale" : ""}`}
                               >
-                                <label className="vw-hunk-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    disabled={
-                                      Boolean(h.stale) || ctrl.activeProposal?.status !== "pending"
-                                    }
-                                    onChange={() => ctrl.toggleHunkDecision(h.id)}
-                                  />
-                                  <span className="vw-mono">{h.header}</span>
-                                  {h.stale && <span className="vw-tag warn">Stale</span>}
-                                </label>
+                                <div className="vw-hunk-head-row">
+                                  <label className="vw-hunk-row">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={
+                                        Boolean(h.stale) || ctrl.activeProposal?.status !== "pending"
+                                      }
+                                      onChange={() => ctrl.toggleHunkDecision(h.id)}
+                                    />
+                                    <span className="vw-mono">{h.header}</span>
+                                    {h.stale && <span className="vw-tag warn">Stale</span>}
+                                  </label>
+                                  <button
+                                    type="button"
+                                    className="vw-subtle-btn"
+                                    onClick={() => {
+                                      setCommentingHunkId(isCommenting ? null : h.id);
+                                      setCommentDraft("");
+                                    }}
+                                    data-testid={`comment-toggle-${h.id}`}
+                                  >
+                                    + Comment{hunkComments.length > 0 ? ` (${hunkComments.length})` : ""}
+                                  </button>
+                                </div>
                                 <pre className="vw-hunk-preview">{h.diff_text}</pre>
+
+                                {hunkComments.length > 0 && (
+                                  <div className="vw-hunk-comments">
+                                    {hunkComments.map((c) => (
+                                      <div key={c.id} className="vw-hunk-comment-item" data-testid="anchored-hunk-comment">
+                                        <span>{c.body}</span>
+                                        <button
+                                          type="button"
+                                          className="vw-subtle-btn"
+                                          aria-label="Delete review comment"
+                                          onClick={() =>
+                                            void ctrl.deleteHunkComment(ctrl.activeProposal!.id, c.id)
+                                          }
+                                        >
+                                          <Icon name="x" size={11} />
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {isCommenting && ctrl.activeProposal && (
+                                  <form
+                                    className="vw-hunk-comment-form"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      if (!commentDraft.trim()) return;
+                                      void ctrl
+                                        .addHunkComment(
+                                          ctrl.activeProposal!.id,
+                                          reviewFile.path,
+                                          h.id,
+                                          commentDraft,
+                                          h.new_start,
+                                        )
+                                        .then((res) => {
+                                          if (res) {
+                                            setCommentDraft("");
+                                            setCommentingHunkId(null);
+                                          }
+                                        });
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      className="vw-input compact"
+                                      aria-label={`Review comment on ${h.header}`}
+                                      placeholder="Explain what the agent should revise in this hunk…"
+                                      value={commentDraft}
+                                      onChange={(e) => setCommentDraft(e.target.value)}
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="vw-primary-btn compact"
+                                      disabled={!commentDraft.trim()}
+                                      data-testid={`save-comment-${h.id}`}
+                                    >
+                                      Add
+                                    </button>
+                                  </form>
+                                )}
                               </div>
                             );
                           })}
@@ -762,63 +907,8 @@ export function CodeWorkspace({
               <ParallelAgentsInboxView ctrl={ctrl} cowork={cowork} />
             )}
 
-            {/* Scoped Test Runner Drawer */}
-            {ctrl.testDrawerOpen && (
-              <section className="vw-test-drawer" aria-label="Workspace test runner">
-                <div className="vw-test-bar">
-                  <input
-                    type="text"
-                    className="vw-input vw-test-cmd"
-                    aria-label="Test command"
-                    placeholder="Auto-detect workspace test command"
-                    value={ctrl.testCommand}
-                    onChange={(e) => ctrl.setTestCommand(e.target.value)}
-                  />
-                  {ctrl.testRun?.status === "running" ? (
-                    <button
-                      type="button"
-                      className="vw-danger-btn"
-                      onClick={() => void ctrl.cancelActiveTestRun()}
-                      data-testid="cancel-tests-btn"
-                    >
-                      Cancel
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="vw-primary-btn"
-                      onClick={() => void ctrl.startTestRun()}
-                      data-testid="run-tests-btn"
-                    >
-                      Run tests
-                    </button>
-                  )}
-                  {ctrl.testRun && (
-                    <span className={`vw-test-summary status-${ctrl.testRun.status}`}>
-                      {ctrl.testRun.status}
-                      {ctrl.testRun.exit_code !== null ? ` · exit ${ctrl.testRun.exit_code}` : ""}
-                      {` · ${ctrl.testRun.duration_ms}ms`}
-                      {ctrl.testRun.mode === "worktree" ? " · worktree" : ""}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="vw-subtle-btn"
-                    aria-label="Close test panel"
-                    onClick={() => ctrl.setTestDrawerOpen(false)}
-                  >
-                    <Icon name="x" size={13} />
-                  </button>
-                </div>
-                {ctrl.testRun && (
-                  <pre className="vw-test-output" data-testid="test-runner-output">
-                    {(ctrl.testRun.stdout || "") +
-                      (ctrl.testRun.stderr ? `\n${ctrl.testRun.stderr}` : "") ||
-                      (ctrl.testRun.status === "running" ? "Running…" : "No output.")}
-                  </pre>
-                )}
-              </section>
-            )}
+            {/* Unified Collapsible Bottom Workbench Dock (Terminal, Dev & Preview, Tests, Shield & Memory — Cmd+J) */}
+            {ctrl.testDrawerOpen && <CodeWorkbenchDock ctrl={ctrl} />}
           </div>
         </div>
       )}

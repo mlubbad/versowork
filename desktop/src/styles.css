@@ -4228,3 +4228,289 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * VersoWork Code Next-Gen Workbench, Live Preview, Anchored Review Comments,
+ * Repo Trust Shield, /btw Ephemeral Side Drawer & @file Mentions (SKY-1181)
+ * ============================================================================ */
+
+.vw-workbench-dock {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  max-height: 250px;
+  min-height: 155px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.vw-workbench-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.vw-workbench-dock .vw-test-bar {
+  flex-wrap: wrap;
+}
+
+.vw-workbench-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vw-wb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.vw-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vw-proc-chips,
+.vw-mention-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vw-mention-strip {
+  padding: 4px 2px 6px;
+}
+
+.vw-preview-split,
+.vw-memory-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 8px;
+  min-height: 150px;
+  flex: 1;
+}
+
+.vw-preview-logs,
+.vw-memory-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow: auto;
+}
+
+.vw-srv-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vw-srv-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.vw-srv-log-pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  max-height: 110px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+
+.vw-preview-frame-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 145px;
+}
+
+.vw-preview-iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 145px;
+  border: none;
+  background: #ffffff;
+}
+
+.vw-trust-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vw-trust-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11.5px;
+}
+
+.vw-trust-row.sev-danger {
+  border-color: var(--danger);
+}
+
+.vw-trust-row.sev-warn {
+  border-color: var(--warn);
+}
+
+.vw-tag.err {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.vw-hunk-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vw-hunk-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px dashed var(--border);
+  background: var(--surface-2);
+}
+
+.vw-hunk-comment-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.vw-hunk-comment-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.vw-btw-drawer {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vw-btw-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.vw-btw-turn {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vw-btw-q {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vw-btw-a {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.vw-pr-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11.5px;
+}
+
+:root[data-theme="glass"] .vw-workbench-dock,
+:root[data-theme="glass-dark"] .vw-workbench-dock,
+:root[data-theme="glass"] .vw-btw-drawer,
+:root[data-theme="glass-dark"] .vw-btw-drawer {
+  background: var(--glass-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+}
+
+@media (max-width: 1340px) {
+  .vw-review-split {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .vw-review-split .vw-diff-box {
+    min-height: 175px;
+    flex: 0 0 185px;
+  }
+  .vw-review-split .vw-hunk-list {
+    width: 100%;
+    max-width: none;
+    border-inline-start: none;
+    border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 1220px) {
+  .vw-preview-split,
+  .vw-memory-split {
+    grid-template-columns: 1fr;
+  }
+}
