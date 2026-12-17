@@ -31,11 +31,84 @@ class Provider:
     # the setup in one line on the card.
     key_optional: bool = False
     key_hint: str = ""
+    # Subscription providers ("claude-subscription", "openai-codex", "gemini-subscription")
+    # authenticate via OAuth 2.0 PKCE / Device Code / 1-click local session import rather
+    # than a pay-as-you-go API key.
+    auth_mode: str = "api_key"
 
 
 # The built-in catalog. base_url values are the documented OpenAI-compatible
 # endpoints for each provider. Local runtimes default to their standard ports.
 _BUILTINS: tuple[Provider, ...] = (
+    Provider(
+        "claude-subscription",
+        "Claude Subscription (Pro / Max / Team)",
+        "https://api.anthropic.com",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "claude-sonnet-4-6",
+        (
+            "claude-sonnet-4-6",
+            "claude-opus-4-6",
+            "claude-haiku-4-5-20251001",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-5-20251101",
+        ),
+        requires_key=True,
+        auth_mode="subscription",
+        key_hint=(
+            "Use your Claude Pro, Max, or Team subscription directly inside VersoWork. "
+            "Sign in with your browser, import an existing Claude Desktop / Claude Code "
+            "login in one click, or paste a `claude setup-token`."
+        ),
+        docs="https://claude.ai",
+    ),
+    Provider(
+        "openai-codex",
+        "ChatGPT / Codex Subscription (Plus / Pro / Team)",
+        "https://chatgpt.com/backend-api/codex",
+        "",
+        "gpt-5.4",
+        (
+            "gpt-5.4",
+            "gpt-5.3-codex",
+            "gpt-5.2-codex",
+            "o3",
+            "o4-mini",
+            "gpt-6-sol",
+            "gpt-6-luna",
+            "gpt-5.6-sol",
+            "gpt-5.6-luna",
+        ),
+        requires_key=True,
+        auth_mode="subscription",
+        key_hint=(
+            "Use your ChatGPT Plus, Pro, or Team subscription via OpenAI Codex OAuth. "
+            "Sign in with your browser (automatic device-code fallback if port 1455 is busy) "
+            "or import your local Codex / Hermes session."
+        ),
+        docs="https://chatgpt.com",
+    ),
+    Provider(
+        "gemini-subscription",
+        "Google Gemini Subscription (AI Pro / Code Assist)",
+        "https://daily-cloudcode-pa.googleapis.com",
+        "",
+        "gemini-2.5-pro",
+        (
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "gemini-3.1-pro-preview",
+            "gemini-3-flash-preview",
+            "gemini-2.0-flash",
+        ),
+        requires_key=True,
+        auth_mode="subscription",
+        key_hint=(
+            "Use your Google account / Gemini subscription via Google Code Assist OAuth, "
+            "or import an existing Gemini CLI login (~/.gemini/oauth_creds.json)."
+        ),
+        docs="https://gemini.google.com",
+    ),
     Provider("openai", "OpenAI", None, "OPENAI_API_KEY", "gpt-4o-mini",
              ("gpt-4o", "gpt-4o-mini", "o3-mini"),
              docs="https://platform.openai.com/docs"),

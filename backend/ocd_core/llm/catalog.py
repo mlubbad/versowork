@@ -47,8 +47,10 @@ class Capabilities:
 # Ordered (substring-or-prefix, Capabilities) rules; first match wins. Patterns are
 # lowercased and matched against the bare model name (any 'provider/' prefix stripped).
 _RULES: tuple[tuple[str, Capabilities], ...] = (
+    ("gpt-6", Capabilities(400_000, 128_000, vision=True, tools=True, reasoning=True)),
     ("gpt-5", Capabilities(400_000, 128_000, vision=True, tools=True, reasoning=True)),
     ("gpt-4o", Capabilities(128_000, 16_384, vision=True, tools=True)),
+    ("o4", Capabilities(200_000, 100_000, vision=True, tools=True, reasoning=True)),
     ("o3", Capabilities(200_000, 100_000, tools=True, reasoning=True)),
     ("o1", Capabilities(200_000, 100_000, tools=True, reasoning=True)),
     ("claude-fable", Capabilities(1_000_000, 128_000, vision=True, tools=True, reasoning=True)),

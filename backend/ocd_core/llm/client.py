@@ -82,6 +82,15 @@ def get_client(provider_id: str | None = None):
         if pid in _clients:
             return _clients[pid]
         prov = get_provider(pid)
+        if prov.auth_mode == "subscription":
+            from . import subscriptions
+            if not subscriptions.has_subscription(pid):
+                raise LLMConfigError(
+                    f"Not signed in to '{prov.label}'. Open Settings -> Models & Keys "
+                    f"to connect your subscription account.")
+            client: object = subscriptions.build_subscription_client(pid)
+            _clients[pid] = client
+            return client
         api_key = keys.get_api_key(pid)
         if prov.requires_key and not api_key:
             raise LLMConfigError(
@@ -91,8 +100,8 @@ def get_client(provider_id: str | None = None):
             # Native Messages API behind the same chat.completions call shape —
             # prompt caching + real extended thinking (see llm.anthropic_native).
             from .anthropic_native import AnthropicNativeClient
-            client: object = AnthropicNativeClient(api_key=api_key or "",
-                                                   base_url=_base_url(pid))
+            client = AnthropicNativeClient(api_key=api_key or "",
+                                           base_url=_base_url(pid))
         elif pid == "vertex":
             # OpenAI-compatible, but the endpoint is per-project/location and the
             # bearer is a short-lived OAuth token — built in llm.vertex (pasted

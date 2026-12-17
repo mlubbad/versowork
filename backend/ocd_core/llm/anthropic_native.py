@@ -359,8 +359,13 @@ _REFUSAL_TEXT = ("This request was declined by the model provider's safety syste
 #  The facade
 # --------------------------------------------------------------------------- #
 class _Completions:
-    def __init__(self, client):
-        self._client = client  # anthropic.Anthropic
+    def __init__(self, client_getter, prepare_hook=None):
+        self._client_getter = client_getter  # callable -> anthropic.Anthropic
+        self._prepare_hook = prepare_hook
+
+    @property
+    def _client(self):
+        return self._client_getter()
 
     # The exact call shape agent.py / probe_provider use — extra OpenAI-only params
     # (stream_options, …) are accepted and ignored.
@@ -392,6 +397,8 @@ class _Completions:
         if tools:
             kw["tools"] = to_anthropic_tools(tools)
             kw["tool_choice"] = {"type": "auto"}
+        if self._prepare_hook is not None:
+            kw = self._prepare_hook(kw)
         if stream:
             return self._stream(kw)
         return self._complete(kw)
@@ -500,7 +507,15 @@ class _Completions:
 class AnthropicNativeClient:
     """OpenAI-compatible facade over the native Anthropic Messages API."""
 
-    def __init__(self, api_key: str, base_url: str | None = None):
+    def __init__(self, api_key: str = "", base_url: str | None = None, *,
+                 client_factory=None, prepare_hook=None, models_lister=None):
         import anthropic  # imported here so only the anthropic provider needs it
-        self._client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
-        self.chat = types.SimpleNamespace(completions=_Completions(self._client))
+        if client_factory is not None:
+            self._client_getter = client_factory
+        else:
+            static_client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
+            self._client_getter = lambda: static_client
+        self.chat = types.SimpleNamespace(
+            completions=_Completions(self._client_getter, prepare_hook=prepare_hook))
+        if models_lister is not None:
+            self.models = types.SimpleNamespace(list=models_lister)

@@ -1,7 +1,7 @@
 {
   "name": "versowork-desktop",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.3.0",
   "type": "module",
   "description": "VersoWork — model-agnostic native desktop workspace (React 18 + Tauri v2)",
   "scripts": {

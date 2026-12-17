@@ -222,9 +222,40 @@ export async function checkBackendHealth(timeoutMs = 4000): Promise<boolean> {
   }
 }
 
+export interface SubscriptionStatus {
+  connected: boolean;
+  email?: string | null;
+  plan?: string | null;
+  source?: string | null;
+  expires_at?: number | null;
+  local_import_available?: boolean;
+  local_import_source?: string | null;
+}
+
+export interface OAuthFlowStart {
+  flow_id: string;
+  provider_id: string;
+  mode: "loopback" | "paste_code" | "device_code";
+  auth_url: string;
+  user_code?: string | null;
+  instructions?: string;
+}
+
+export interface OAuthFlowPoll {
+  flow_id: string;
+  provider_id?: string;
+  mode?: string;
+  status: "pending" | "completed" | "error" | "cancelled";
+  detail?: string;
+  user_code?: string | null;
+  account?: SubscriptionStatus | null;
+}
+
 export interface ProviderInfo {
   id: string;
   label: string;
+  auth_mode?: string;
+  subscription?: SubscriptionStatus | null;
   is_local: boolean;
   requires_key: boolean;
   // Key-optional providers (Vertex AI) authenticate without a stored key (ADC)
@@ -336,6 +367,23 @@ export const providers = {
   // The provider's live model catalog (GET /models) — for the "Load models" action.
   availableModels: (id: string) =>
     api.get<{ id: string; ok: boolean; models: string[]; detail?: string }>(`/providers/${id}/available-models`),
+  startOAuth: (id: string, opts?: { open_browser?: boolean; prefer_device_code?: boolean }) =>
+    api.post<OAuthFlowStart>(`/providers/${id}/oauth/start`, opts ?? {}),
+  pollOAuth: (flowId: string) =>
+    api.get<OAuthFlowPoll>(`/providers/oauth/flows/${flowId}`),
+  completeOAuth: (id: string, code: string, flowId?: string | null) =>
+    api.post<{ id: string; has_key: boolean; subscription: SubscriptionStatus }>(
+      `/providers/${id}/oauth/complete`,
+      { code, flow_id: flowId ?? null },
+    ),
+  importLocalOAuth: (id: string) =>
+    api.post<{ id: string; has_key: boolean; subscription: SubscriptionStatus }>(
+      `/providers/${id}/oauth/import-local`,
+    ),
+  disconnectOAuth: (id: string) =>
+    api.del<{ id: string; has_key: boolean; subscription: SubscriptionStatus }>(
+      `/providers/${id}/oauth`,
+    ),
 };
 
 export interface AgentTurnRequest {
