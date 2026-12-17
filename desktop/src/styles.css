@@ -69,6 +69,7 @@
   --accent-active: #c08a63;
   --danger: #b0402f;
   --ok: #4a7c59;
+  --warn: #9a5b12;
   --ring: rgba(212, 162, 127, 0.35);
   --shadow-1: 0 1px 3px rgba(20, 20, 19, 0.08);
   --shadow-soft: 0 1px 3px rgba(20, 20, 19, 0.05);
@@ -111,6 +112,7 @@
   --accent-active: #c08a63;
   --danger: #e88a7d;
   --ok: #82b394;
+  --warn: #e4b46c;
   --ring: rgba(212, 162, 127, 0.30);
   --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.5);
   --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.4);
@@ -2019,6 +2021,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   --accent-active: #006ee6;
   --danger: #ff383c;
   --ok: #28a745;
+  --warn: #b45309;
   --ring: rgba(0, 136, 255, 0.30);
   --shadow-1: 0 4px 16px -4px rgba(15, 28, 56, 0.10), 0 1px 2px rgba(15, 28, 56, 0.06);
   --shadow-soft: 0 10px 30px -12px rgba(15, 28, 56, 0.12);
@@ -2080,6 +2083,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   --accent-active: #0077d6;
   --danger: #ff4245;
   --ok: #30d158;
+  --warn: #fbbf24;
   --ring: rgba(0, 145, 255, 0.36);
   --shadow-1: 0 6px 20px -4px rgba(0, 0, 0, 0.44);
   --shadow-soft: 0 12px 32px -10px rgba(0, 0, 0, 0.46);
@@ -2747,6 +2751,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .vw-seg-btn.active {
   background: var(--surface);
   color: var(--text);
+  box-shadow: var(--shadow-1);
 }
 
 .vw-count-tag {
@@ -2810,16 +2815,16 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-live-pill.phase-approval .vw-status-dot {
-  background: #d97706;
+  background: var(--warn);
 }
 
 .vw-status-dot.passed {
-  background: var(--ok, #16a34a);
+  background: var(--ok);
 }
 
 .vw-status-dot.failed,
 .vw-status-dot.error {
-  background: var(--danger, #dc2626);
+  background: var(--danger);
 }
 
 .vw-notice {
@@ -2839,51 +2844,61 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-notice.kind-warn {
-  color: #b45309;
-}
-
-:root[data-theme="dark"] .vw-notice.kind-warn,
-:root[data-theme="glass-dark"] .vw-notice.kind-warn {
-  color: #fbbf24;
+  color: var(--warn);
 }
 
 .vw-open-stage {
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  padding: clamp(32px, 6vh, 64px) 32px 48px;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--border-strong) 45%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+}
+
+.vw-open-col {
+  width: min(640px, 100%);
+  max-width: 640px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.vw-open-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.vw-open-hero {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(24px, 2.8vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--text);
 }
 
 .vw-open-card {
   width: 100%;
-  max-width: 520px;
-  padding: 24px;
-  border-radius: 16px;
+  padding: 20px;
+  border-radius: var(--r-xl, 16px);
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: var(--shadow-soft);
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.vw-open-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.vw-open-head h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 .vw-open-copy {
   margin: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.55;
   color: var(--muted);
 }
@@ -3072,15 +3087,27 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .vw-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 4px 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
   font-size: 12px;
   color: var(--muted);
-  cursor: pointer;
   white-space: nowrap;
+}
+
+.vw-tab-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .vw-tab.active {
@@ -3144,13 +3171,13 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-tag.warn {
-  border-color: #d97706;
-  color: #b45309;
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  color: var(--warn);
 }
 
-:root[data-theme="dark"] .vw-tag.warn,
-:root[data-theme="glass-dark"] .vw-tag.warn {
-  color: #fbbf24;
+.vw-tag.status-applied {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  color: var(--ok);
 }
 
 .vw-conflict-bar {
@@ -3264,6 +3291,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text);
+  font: inherit;
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
@@ -3332,7 +3361,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .vw-stale-note {
   padding: 8px 12px;
   font-size: 11.5px;
-  color: #b45309;
+  color: var(--warn);
   border-bottom: 1px solid var(--border);
 }
 
@@ -3397,12 +3426,12 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-test-summary.status-passed {
-  color: var(--ok, #16a34a);
+  color: var(--ok);
 }
 
 .vw-test-summary.status-failed,
 .vw-test-summary.status-error {
-  color: var(--danger, #dc2626);
+  color: var(--danger);
 }
 
 .vw-test-output {
@@ -3420,20 +3449,21 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .vw-quick-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 65;
+  z-index: 58;
   background: rgba(0, 0, 0, 0.35);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 72px;
+  padding-top: 12vh;
 }
 
 .vw-quick-modal {
-  width: min(560px, calc(100vw - 32px));
-  max-height: min(440px, calc(100vh - 120px));
+  width: min(560px, 92vw);
+  max-height: min(440px, calc(100vh - 140px));
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3479,7 +3509,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   cursor: pointer;
 }
 
-.vw-quick-row:hover {
+.vw-quick-row:hover,
+.vw-quick-row.active {
   background: var(--surface-2);
 }
 
@@ -3541,7 +3572,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 
 .vw-ctx-budget-warn {
   font-size: 11.5px;
-  color: #b45309;
+  color: var(--warn);
   line-height: 1.4;
 }
 
@@ -3607,7 +3638,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-bar-btn.danger {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .vw-select.full {
@@ -3685,19 +3716,27 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
-  cursor: pointer;
 }
 
 .vw-wt-row.selected {
-  border-color: var(--text);
+  border-color: var(--accent);
   background: var(--surface-2);
 }
 
-.vw-wt-row-main {
+.vw-wt-row-select {
+  flex: 1;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 2px;
   min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .vw-wt-meta {
@@ -3728,15 +3767,15 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-gate-chip.ok {
-  color: #16a34a;
+  color: var(--ok);
 }
 
 .vw-gate-chip.warn {
-  color: #d97706;
+  color: var(--warn);
 }
 
 .vw-gate-chip.err {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .vw-compare-pane,
@@ -3880,7 +3919,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-contender-card.winner {
-  border-color: #16a34a;
+  border-color: var(--ok);
 }
 
 .vw-contender-head {
@@ -3937,7 +3976,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 
 .vw-contender-err {
   font-size: 11.5px;
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .vw-contender-log summary {
@@ -3989,12 +4028,25 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  cursor: pointer;
 }
 
 .vw-inbox-card.selected {
-  border-color: var(--text);
+  border-color: var(--accent);
   background: var(--surface-2);
+}
+
+.vw-inbox-card-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .vw-inbox-card-top {
@@ -4026,17 +4078,17 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 }
 
 .vw-status-dot.bucket-needs_action {
-  background: #d97706;
+  background: var(--warn);
 }
 
 .vw-status-dot.bucket-running,
 .vw-status-dot.running {
-  background: #2563eb;
+  background: var(--accent);
 }
 
 .vw-status-dot.bucket-completed,
 .vw-status-dot.passed {
-  background: #16a34a;
+  background: var(--ok);
 }
 
 .vw-monitor-grid {
@@ -4104,9 +4156,52 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #d97706;
+  border: 1px solid var(--warn);
   background: var(--bg);
   font-size: 12px;
+}
+
+/* Liquid Glass (glass & glass-dark) parity for VersoWork Code surfaces */
+:root[data-theme="glass"] .vw-open-card,
+:root[data-theme="glass-dark"] .vw-open-card,
+:root[data-theme="glass"] .vw-compare-form,
+:root[data-theme="glass-dark"] .vw-compare-form,
+:root[data-theme="glass"] .vw-contender-card,
+:root[data-theme="glass-dark"] .vw-contender-card,
+:root[data-theme="glass"] .vw-monitor-card,
+:root[data-theme="glass-dark"] .vw-monitor-card,
+:root[data-theme="glass"] .vw-quick-modal,
+:root[data-theme="glass-dark"] .vw-quick-modal {
+  background: var(--glass-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+:root[data-theme="glass"] .vw-seg,
+:root[data-theme="glass-dark"] .vw-seg {
+  border-radius: 999px;
+  border-color: var(--glass-border-subtle);
+}
+
+:root[data-theme="glass"] .vw-seg-btn,
+:root[data-theme="glass-dark"] .vw-seg-btn {
+  border-radius: 999px;
+}
+
+:root[data-theme="glass"] .vw-seg-btn.active,
+:root[data-theme="glass-dark"] .vw-seg-btn.active {
+  background: var(--glass-elevated);
+  box-shadow: inset 0 1px 0 var(--glass-specular), 0 2px 8px rgba(15, 28, 56, 0.12);
+}
+
+/* Two-Tier Refractive Luminance for Monaco code canvas inside Liquid Glass */
+:root[data-theme="glass"] .vw-monaco-wrap {
+  background: rgba(255, 255, 255, 0.92);
+}
+:root[data-theme="glass-dark"] .vw-monaco-wrap {
+  background: rgba(14, 19, 30, 0.92);
 }
 
 .vw-monitor-stream {

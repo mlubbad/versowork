@@ -487,7 +487,10 @@ export default function App() {
               ? stop()
               : closeArtifact(),
     onNewChat: goNewChat,
-    onPalette: () => setShowPalette(true),
+    onPalette: () => {
+      codeStudio.setQuickOpenVisible(false);
+      setShowPalette(true);
+    },
     onHelp: () => setShowHelp(true),
   });
 
@@ -495,6 +498,52 @@ export default function App() {
     const actions: Command[] = [
       { label: "New chat", hint: "⌘⇧O", run: goNewChat },
       { label: "New incognito chat", hint: "not saved to history", run: goNewIncognito },
+      { label: "Surface: Home (Chat)", run: () => goView("chat") },
+      { label: "Surface: Cowork", run: () => goView("cowork") },
+      { label: "Surface: Code", run: () => goView("code") },
+      {
+        label: "Code: Search workspace files",
+        hint: "⌘P",
+        run: () => {
+          goView("code");
+          if (workspace) codeStudio.setQuickOpenVisible(true);
+        },
+      },
+      {
+        label: "Code: Editor",
+        run: () => {
+          goView("code");
+          codeStudio.setCenterMode("editor");
+        },
+      },
+      {
+        label: "Code: Patch Review",
+        run: () => {
+          goView("code");
+          codeStudio.setCenterMode("review");
+        },
+      },
+      {
+        label: "Code: Compare 2 Solutions",
+        run: () => {
+          goView("code");
+          codeStudio.setCenterMode("compare");
+        },
+      },
+      {
+        label: "Code: Parallel Agents Inbox",
+        run: () => {
+          goView("code");
+          codeStudio.setCenterMode("agents");
+        },
+      },
+      {
+        label: "Code: Toggle Test Runner",
+        run: () => {
+          goView("code");
+          codeStudio.setTestDrawerOpen((v) => !v);
+        },
+      },
       { label: "Settings: models & keys", run: () => setSettingsPage("providers") },
       { label: "Settings: connectors (MCP)", run: () => setSettingsPage("connectors") },
       { label: "Settings: plugins", run: () => setSettingsPage("plugins") },
@@ -508,7 +557,7 @@ export default function App() {
       run: () => void openFromRecents(c.id, c.project_id ?? "general"),
     }));
     return [...actions, ...chats];
-  }, [goNewChat, goNewIncognito, proj.active, list, openFromRecents]);
+  }, [goNewChat, goNewIncognito, goView, workspace, codeStudio, proj.active, list, openFromRecents]);
 
   // Global summon hotkey (desktop only; no-op on web). Fired from the OS even when the
   // app is unfocused; brings it forward and starts a fresh chat. The Desktop-app
@@ -688,6 +737,49 @@ export default function App() {
                 <span className="crumb-sep" aria-hidden="true">/</span>
                 <span className="crumb-title-static">Cowork</span>
               </>
+            ) : view === "code" ? (
+              <>
+                <button
+                  className="crumb-proj"
+                  title="Focus Code editor"
+                  onClick={() => codeStudio.setCenterMode("editor")}
+                >
+                  Code
+                </button>
+                {workspace && (
+                  <>
+                    <span className="crumb-sep" aria-hidden="true">/</span>
+                    <span
+                      className="crumb-title-static"
+                      title={codeStudio.activeWorktree?.parent_root ?? workspace.root}
+                    >
+                      {(codeStudio.activeWorktree?.parent_root ?? workspace.root)
+                        .replace(/[/\\]+$/, "")
+                        .split(/[/\\]/)
+                        .pop() || workspace.root}
+                    </span>
+                  </>
+                )}
+                {codeStudio.activeWorktree && (
+                  <>
+                    <span className="crumb-sep" aria-hidden="true">/</span>
+                    <bdi className="vw-bidi-ltr vw-mono crumb-muted">
+                      {codeStudio.activeWorktree.branch}
+                    </bdi>
+                  </>
+                )}
+                {current && state.messages.length > 0 && (
+                  <>
+                    <span className="crumb-sep" aria-hidden="true">/</span>
+                    <ChatMenu
+                      title={convTitle || "Untitled"}
+                      onRename={(t) => void rename(current.cid, current.pid, t)}
+                      onExport={exportChat}
+                      onDelete={() => void remove(current.cid, current.pid)}
+                    />
+                  </>
+                )}
+              </>
             ) : (
               <>
                 {proj.active && (
@@ -710,9 +802,7 @@ export default function App() {
                     {state.messages.length > 0
                       ? convTitle || "Untitled"
                       : !proj.active
-                        ? view === "code"
-                          ? "Code"
-                          : "Home"
+                        ? "Home"
                         : ""}
                   </span>
                 )}
@@ -1009,8 +1099,12 @@ export default function App() {
               addMenu={addMenu}
               modelControl={modelControl}
               voice={voice}
-              modeToggle={{ mode: "chat", onMode: (m) => m === "cowork" && goView("cowork") }}
-              workspace={workspaceControl}
+              modeToggle={
+                view === "code"
+                  ? undefined
+                  : { mode: "chat", onMode: (m) => m === "cowork" && goView("cowork") }
+              }
+              workspace={view === "code" && !workspace ? undefined : workspaceControl}
               workspaceDetached={state.workspaceDetached}
             />
             <p className="footer-note">AI can make mistakes — double-check important information.</p>

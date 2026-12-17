@@ -13,6 +13,9 @@ export function shortcutsFor(isMac: boolean): Shortcut[] {
   return [
     { keys: `${mod}K`, action: "Open the command palette / search chats" },
     { keys: `${mod}${shift}O`, action: "Start a new chat" },
+    { keys: `${mod}P`, action: "Search workspace files (Code)" },
+    { keys: `${mod}L`, action: "Attach selected lines to prompt (Code)" },
+    { keys: `${mod}S`, action: "Save active file (Code)" },
     { keys: "Enter", action: "Send the message" },
     { keys: `${shift}Enter`, action: "New line in the message" },
     { keys: "/", action: "Show skills (at the start of a message)" },

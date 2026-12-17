@@ -127,23 +127,24 @@ export function WorktreeGitDrawer({
                   <div
                     key={w.id}
                     className={`vw-wt-row ${isSelected ? "selected" : ""}`}
-                    onClick={() => setSelectedWtId(w.id)}
                   >
-                    <div className="vw-wt-row-main">
+                    <button
+                      type="button"
+                      className="vw-wt-row-select"
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedWtId(w.id)}
+                    >
                       <bdi className="vw-bidi-ltr vw-mono">{w.branch}</bdi>
                       <span className="vw-wt-meta">
                         :{w.port} · {w.dirty_count} uncommitted · {w.ahead_commits} ahead
                       </span>
-                    </div>
+                    </button>
                     <div className="vw-wt-row-btns">
                       {!isCurrent && (
                         <button
                           type="button"
                           className="vw-bar-btn compact"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void ctrl.switchToWorktree(w);
-                          }}
+                          onClick={() => void ctrl.switchToWorktree(w)}
                         >
                           Open
                         </button>
@@ -153,10 +154,7 @@ export function WorktreeGitDrawer({
                         className="vw-subtle-btn"
                         title="Remove worktree (4-gate preflight)"
                         aria-label={`Remove ${w.branch}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void ctrl.removeSessionWorktree(w.id, false);
-                        }}
+                        onClick={() => void ctrl.removeSessionWorktree(w.id, false)}
                       >
                         <Icon name="trash" size={12} />
                       </button>
@@ -607,6 +605,7 @@ function ContenderSlotEditor({
         <div className="vw-slot-inputs">
           <input
             type="text"
+            list="vw-provider-presets"
             className="vw-input compact"
             aria-label={`${title} provider`}
             placeholder="Provider (vllm, nvidia, ollama...)"
@@ -615,12 +614,27 @@ function ContenderSlotEditor({
           />
           <input
             type="text"
+            list="vw-model-presets"
             className="vw-input compact"
             aria-label={`${title} model`}
             placeholder="Model ID"
             value={model}
             onChange={(e) => onModel(e.target.value)}
           />
+          <datalist id="vw-provider-presets">
+            <option value="anthropic" />
+            <option value="openai" />
+            <option value="google" />
+            <option value="ollama" />
+            <option value="vllm" />
+            <option value="nvidia" />
+          </datalist>
+          <datalist id="vw-model-presets">
+            <option value="claude-sonnet-4-6" />
+            <option value="gpt-5.4" />
+            <option value="gemini-2.5-pro" />
+            <option value="qwen2.5-coder:32b" />
+          </datalist>
         </div>
       ) : (
         <div className="vw-slot-inputs">
@@ -882,23 +896,26 @@ export function ParallelAgentsInboxView({
                 <div
                   key={item.uid}
                   className={`vw-inbox-card ${pinnedLeft || pinnedRight ? "selected" : ""}`}
-                  onClick={() => setLeftUid(item.uid)}
                 >
-                  <div className="vw-inbox-card-top">
-                    <span className={`vw-status-dot bucket-${item.bucket}`} />
-                    <span className="vw-inbox-title">{item.title}</span>
-                  </div>
-                  <div className="vw-inbox-sub">{item.subtitle}</div>
+                  <button
+                    type="button"
+                    className="vw-inbox-card-select"
+                    aria-pressed={pinnedLeft}
+                    onClick={() => setLeftUid(item.uid)}
+                  >
+                    <div className="vw-inbox-card-top">
+                      <span className={`vw-status-dot bucket-${item.bucket}`} />
+                      <span className="vw-inbox-title">{item.title}</span>
+                    </div>
+                    <div className="vw-inbox-sub">{item.subtitle}</div>
+                  </button>
                   <div className="vw-inbox-card-foot">
                     <span className="vw-tag">{item.statusLabel}</span>
                     {splitMode && !pinnedLeft && (
                       <button
                         type="button"
                         className="vw-subtle-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRightUid(item.uid);
-                        }}
+                        onClick={() => setRightUid(item.uid)}
                       >
                         Pin right
                       </button>

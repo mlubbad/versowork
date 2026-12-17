@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { WorkspaceInfo } from "../api/client";
 import type { PatchProposalFile } from "../api/events";
@@ -61,18 +61,49 @@ export function CodeWorkspace({
   const [repoInput, setRepoInput] = useState("");
   const [treeFilter, setTreeFilter] = useState("");
   const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
+  const [quickSel, setQuickSel] = useState(0);
+  const quickModalRef = useRef<HTMLDivElement>(null);
 
-  // Global Cmd/Ctrl+P inside Code workspace
+  // Global Cmd/Ctrl+P inside Code workspace + layered Escape dismissal (Quick Open -> Worktree Drawer)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p" && workspace) {
         e.preventDefault();
+        setQuickSel(0);
         ctrl.setQuickOpenVisible((v) => !v);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Defer to top-tier global overlays (CommandPalette / Settings / Shortcuts) first.
+        if (document.querySelector(".palette-overlay, .settings-overlay")) return;
+        if (ctrl.quickOpenVisible) {
+          e.stopPropagation();
+          e.preventDefault();
+          ctrl.setQuickOpenVisible(false);
+          return;
+        }
+        if (worktreeDrawerOpen) {
+          e.stopPropagation();
+          e.preventDefault();
+          setWorktreeDrawerOpen(false);
+        }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [workspace, ctrl]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [workspace, ctrl, worktreeDrawerOpen]);
+
+  // Dismiss Quick Open on outside mousedown without attaching onClick to non-interactive divs.
+  useEffect(() => {
+    if (!ctrl.quickOpenVisible) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (quickModalRef.current && !quickModalRef.current.contains(e.target as Node)) {
+        ctrl.setQuickOpenVisible(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [ctrl]);
 
   const acceptedSet = useMemo(() => {
     const s = new Set<string>();
@@ -116,9 +147,14 @@ export function CodeWorkspace({
         <div className="vw-code-topbar-left">
           {workspace ? (
             <>
-              <div className="vw-repo-pill" title={workspace.root}>
+              <div
+                className="vw-repo-pill"
+                title={ctrl.activeWorktree?.parent_root ?? workspace.root}
+              >
                 <Icon name="folder" size={14} />
-                <span className="vw-repo-name">{repoBaseName(workspace.root)}</span>
+                <span className="vw-repo-name">
+                  {repoBaseName(ctrl.activeWorktree?.parent_root ?? workspace.root)}
+                </span>
                 <button
                   type="button"
                   className="vw-subtle-btn"
@@ -283,54 +319,60 @@ export function CodeWorkspace({
 
       {!workspace ? (
         <div className="vw-open-stage">
-          <div className="vw-open-card">
-            <div className="vw-open-head">
-              <Icon name="folder" size={18} />
-              <h2>Open a local repository</h2>
-            </div>
-            <p className="vw-open-copy">
-              Browse files in Monaco, select exact line ranges to send as context, review proposed
-              changes per hunk, run scoped tests, and rewind safely without losing manual edits.
-            </p>
-            <form
-              className="vw-open-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void ctrl.openRepositoryPath(repoInput);
-              }}
-            >
-              <input
-                type="text"
-                className="vw-input"
-                aria-label="Repository folder path"
-                placeholder="/path/to/repository"
-                value={repoInput}
-                onChange={(e) => setRepoInput(e.target.value)}
-              />
-              <button type="submit" className="vw-primary-btn" disabled={!repoInput.trim()}>
-                Open folder
-              </button>
-            </form>
-
-            {ctrl.recents.length > 0 && (
-              <div className="vw-recents">
-                <div className="vw-section-label">Recent workspaces</div>
-                <div className="vw-recent-list">
-                  {ctrl.recents.slice(0, 6).map((ws: WorkspaceInfo) => (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      className="vw-recent-row"
-                      onClick={() => void ctrl.openRepositoryPath(ws.root)}
-                    >
-                      <Icon name="folder" size={14} />
-                      <span className="vw-recent-name">{repoBaseName(ws.root)}</span>
-                      <span className="vw-recent-path">{ws.root}</span>
-                    </button>
-                  ))}
-                </div>
+          <div className="vw-open-col">
+            <header className="vw-open-header">
+              <div className="cw-title-row">
+                <span className="hero-mark cw-mark" aria-hidden="true" />
+                <h1 className="vw-open-hero">Open a local repository</h1>
               </div>
-            )}
+              <p className="vw-open-copy">
+                Inspect files in Monaco, attach exact line ranges with <kbd className="vw-kbd">⌘L</kbd>,
+                review proposed changes per hunk, compare solutions across isolated worktrees, and run
+                scoped tests before anything writes to disk
+              </p>
+            </header>
+
+            <div className="vw-open-card">
+              <form
+                className="vw-open-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void ctrl.openRepositoryPath(repoInput);
+                }}
+              >
+                <input
+                  type="text"
+                  className="vw-input"
+                  aria-label="Repository folder path"
+                  placeholder="/path/to/repository"
+                  value={repoInput}
+                  onChange={(e) => setRepoInput(e.target.value)}
+                />
+                <button type="submit" className="vw-primary-btn" disabled={!repoInput.trim()}>
+                  Open folder
+                </button>
+              </form>
+
+              {ctrl.recents.length > 0 && (
+                <div className="vw-recents">
+                  <div className="vw-section-label">Recent workspaces</div>
+                  <div className="vw-recent-list">
+                    {ctrl.recents.slice(0, 6).map((ws: WorkspaceInfo) => (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        className="vw-recent-row"
+                        onClick={() => void ctrl.openRepositoryPath(ws.root)}
+                      >
+                        <Icon name="folder" size={14} />
+                        <span className="vw-recent-name">{repoBaseName(ws.root)}</span>
+                        <span className="vw-recent-path">{ws.root}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (
@@ -389,24 +431,26 @@ export function CodeWorkspace({
                         return (
                           <div
                             key={b.path}
-                            role="tab"
-                            aria-selected={active}
                             className={`vw-tab ${active ? "active" : ""}`}
-                            onClick={() => void ctrl.openFile(b.path)}
                           >
-                            {b.protected && <Icon name="shield" size={12} />}
-                            <span className="vw-tab-name" title={b.path}>
-                              {b.path.split("/").pop()}
-                            </span>
-                            {dirty && <span className="vw-dirty-dot" aria-label="Unsaved changes" />}
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              className="vw-tab-trigger"
+                              onClick={() => void ctrl.openFile(b.path)}
+                            >
+                              {b.protected && <Icon name="shield" size={12} />}
+                              <span className="vw-tab-name" title={b.path}>
+                                {renderBidiFilename(b.path.split("/").pop() || b.path)}
+                              </span>
+                              {dirty && <span className="vw-dirty-dot" aria-label="Unsaved changes" />}
+                            </button>
                             <button
                               type="button"
                               className="vw-tab-close"
                               aria-label={`Close ${b.path}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                ctrl.closeBuffer(b.path);
-                              }}
+                              onClick={() => ctrl.closeBuffer(b.path)}
                             >
                               <Icon name="x" size={11} />
                             </button>
@@ -623,8 +667,9 @@ export function CodeWorkspace({
                           (h) => ctrl.acceptedHunks[h.id] && !h.stale,
                         ).length;
                         return (
-                          <div
+                          <button
                             key={f.file_id}
+                            type="button"
                             className={`vw-review-file-chip ${active ? "active" : ""}`}
                             onClick={() => ctrl.setReviewFilePath(f.path)}
                           >
@@ -636,7 +681,7 @@ export function CodeWorkspace({
                               {acceptedInFile}/{f.hunks.length}
                             </span>
                             {f.stale && <span className="vw-tag warn">Stale</span>}
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -780,55 +825,79 @@ export function CodeWorkspace({
 
       {/* Quick Open / Content Search Modal (Cmd+P) */}
       {ctrl.quickOpenVisible && workspace && (
-        <div
-          className="vw-quick-backdrop"
-          onClick={() => ctrl.setQuickOpenVisible(false)}
-          role="presentation"
-        >
+        <div className="vw-quick-backdrop" role="presentation">
           <div
+            ref={quickModalRef}
             className="vw-quick-modal"
             role="dialog"
+            aria-modal="true"
             aria-label="Search workspace files"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="vw-quick-input-row">
               <Icon name="search" size={15} />
               <input
                 type="text"
                 autoFocus
+                role="combobox"
+                aria-label="Search file name or text"
+                aria-expanded={ctrl.searchMatches.length > 0}
+                aria-controls="vw-quick-listbox"
                 className="vw-quick-input"
                 placeholder="Search file name or text"
                 value={ctrl.searchQuery}
-                onChange={(e) => ctrl.setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  ctrl.setSearchQuery(e.target.value);
+                  setQuickSel(0);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") ctrl.setQuickOpenVisible(false);
-                  if (e.key === "Enter" && ctrl.searchMatches[0]) {
-                    const m = ctrl.searchMatches[0];
-                    void ctrl.openFile(m.path, m.line);
+                  const total = ctrl.searchMatches.length;
+                  if (e.key === "ArrowDown" && total > 0) {
+                    e.preventDefault();
+                    setQuickSel((s) => Math.min(s + 1, total - 1));
+                  } else if (e.key === "ArrowUp" && total > 0) {
+                    e.preventDefault();
+                    setQuickSel((s) => Math.max(s - 1, 0));
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
                     ctrl.setQuickOpenVisible(false);
+                  } else if (e.key === "Enter" && total > 0) {
+                    e.preventDefault();
+                    const idx = Math.min(quickSel, total - 1);
+                    const m = ctrl.searchMatches[idx];
+                    if (m) {
+                      void ctrl.openFile(m.path, m.line);
+                      ctrl.setQuickOpenVisible(false);
+                    }
                   }
                 }}
               />
+              <kbd className="vw-kbd">Esc</kbd>
             </div>
-            <div className="vw-quick-results">
-              {ctrl.searchMatches.map((m, idx) => (
-                <button
-                  key={`${m.path}:${m.line}:${idx}`}
-                  type="button"
-                  className="vw-quick-row"
-                  onClick={() => {
-                    void ctrl.openFile(m.path, m.line);
-                    ctrl.setQuickOpenVisible(false);
-                  }}
-                >
-                  <span className="vw-mono">{m.path}</span>
-                  {m.match_type === "content" && (
-                    <span className="vw-quick-preview">
-                      L{m.line}: {m.preview}
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="vw-quick-results" id="vw-quick-listbox" role="listbox" aria-label="Matching files">
+              {ctrl.searchMatches.map((m, idx) => {
+                const isSel = idx === Math.min(quickSel, Math.max(0, ctrl.searchMatches.length - 1));
+                return (
+                  <button
+                    key={`${m.path}:${m.line}:${idx}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSel}
+                    className={`vw-quick-row ${isSel ? "active" : ""}`}
+                    onMouseEnter={() => setQuickSel(idx)}
+                    onClick={() => {
+                      void ctrl.openFile(m.path, m.line);
+                      ctrl.setQuickOpenVisible(false);
+                    }}
+                  >
+                    <span className="vw-mono">{m.path}</span>
+                    {m.match_type === "content" && (
+                      <span className="vw-quick-preview">
+                        L{m.line}: {m.preview}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
               {ctrl.searchMatches.length === 0 && (
                 <div className="vw-empty-note">No matching files</div>
               )}
