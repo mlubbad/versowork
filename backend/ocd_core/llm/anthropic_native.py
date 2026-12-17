@@ -511,10 +511,11 @@ class AnthropicNativeClient:
                  client_factory=None, prepare_hook=None, models_lister=None):
         import anthropic  # imported here so only the anthropic provider needs it
         if client_factory is not None:
+            self._client = None
             self._client_getter = client_factory
         else:
-            static_client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
-            self._client_getter = lambda: static_client
+            self._client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
+            self._client_getter = lambda: self._client
         self.chat = types.SimpleNamespace(
             completions=_Completions(self._client_getter, prepare_hook=prepare_hook))
         if models_lister is not None:
