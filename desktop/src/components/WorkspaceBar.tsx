@@ -1,3 +1,5 @@
+import { Icon } from "./Icon";
+
 // A folder attached to the chat as a code workspace: name + a permission-mode selector
 // (mirrors ocd_core.harness.rules' modes) + Detach. Rendered by the composer whenever a
 // workspace is attached (see Composer.tsx's `workspace` prop).
@@ -26,7 +28,7 @@ export function WorkspaceBar({
   return (
     <div className="workspace-bar">
       <span className="workspace-name" title={root}>
-        <span aria-hidden="true">📁</span> {name}
+        <Icon name="folder" size={13} /> {name}
       </span>
       <label className="workspace-mode-label">
         <span className="sr-only">Permission mode</span>

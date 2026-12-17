@@ -82,11 +82,20 @@ def available_models(provider_id: str, user: str = Depends(current_user)) -> dic
         return {"id": provider_id, "ok": False, "models": [], "detail": str(e)[:200]}
 
 
+@router.get("/providers/capabilities")
+def model_capabilities(model: str, provider: str | None = None,
+                       user: str = Depends(current_user)) -> dict:
+    """Explicit 5-dimension capability matrix for a specific model id."""
+    from ocd_core.llm import catalog
+    caps = catalog.capabilities(model)
+    return {"model": model, "provider": provider, "capabilities": caps.to_dict()}
+
+
 @router.get("/providers/{provider_id}/models")
 def provider_models(provider_id: str, user: str = Depends(current_user)) -> dict:
     from ocd_core.llm import catalog
     prov = llm.get_provider(provider_id)
     models = list(prov.models) or ([prov.default_model] if prov.default_model else [])
     return {"id": provider_id,
-            "models": [{"id": m, "capabilities": vars(catalog.capabilities(m))}
+            "models": [{"id": m, "capabilities": catalog.capabilities(m).to_dict()}
                        for m in models]}

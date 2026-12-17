@@ -509,14 +509,23 @@ def _backoff_delay(attempt: int, retry_after: float | None = None) -> float:
 
 
 def _friendly_error(msg: str) -> str:
-    """Turn a raw provider error into a user-actionable message. Rate limits and
-    retired/end-of-life models (HTTP 410 Gone) are explained cleanly without dumping
-    raw JSON/Python dict strings into the chat timeline."""
+    """Turn a raw provider error into a user-actionable message. Rate limits, invalid
+    keys, unreachable local runtimes, timeouts, and retired models (HTTP 410 Gone) are
+    explained cleanly without dumping raw Python/JSON stack traces."""
     low = (msg or "").lower()
+    if "401" in low or "invalid api key" in low or "incorrect api key" in low or "unauthorized" in low:
+        return ("Authentication failed (HTTP 401): the API key for this provider was rejected. "
+                "Update your key in Settings -> Models & keys.")
     if "429" in low or "too many requests" in low or "rate limit" in low or "ratelimit" in low:
         return ("The model provider is rate-limiting requests right now (HTTP 429). "
                 "Wait a few seconds and try again, or switch to a different "
                 "model/provider in Settings.")
+    if "connection error" in low or "connection refused" in low or "connecterror" in low or "all connection attempts failed" in low:
+        return ("Could not connect to the model provider endpoint. If you selected a local "
+                "provider (Ollama, vLLM, LM Studio, or llama.cpp), start the local server and try again.")
+    if "timed out" in low or "timeout" in low:
+        return ("The model provider timed out before responding. Retry the turn or select "
+                "a lower-latency model.")
     if "410" in low or "end of life" in low or "no longer available" in low:
         m_match = re.search(r"model\s+['\"]([^'\"]+)['\"]", msg or "", re.IGNORECASE)
         retired = f"'{m_match.group(1)}'" if m_match else "selected"
@@ -924,12 +933,16 @@ async def _run_one_tool(name, args, tc_id, active_project, goal, top_k,
         if ws is not None:
             from .harness import workspace_fs as _wfs
             if name in _wfs.FILE_TOOL_NAMES:
+                _edit_path = (args or {}).get("path", "")
                 if name in ("edit_file", "write_file"):
                     # Snapshot the pre-edit bytes (or a not-yet-existing tombstone) BEFORE
                     # the mutation, keyed by this turn — the checkpoint restore point.
                     ws["ckpt"].snapshot_before_edit(
-                        ws["ckpt_turn"], ws["root"], (args or {}).get("path", ""))
+                        ws["ckpt_turn"], ws["root"], _edit_path)
                 out = _wfs.run_fs_tool(name, args, ws["root"], ws["read_paths"])
+                if out.get("ok") and name in ("edit_file", "write_file"):
+                    ws["ckpt"].snapshot_after_edit(
+                        ws["ckpt_turn"], ws["root"], _edit_path)
                 if out.get("ok"):
                     result = (out.get("content")
                               or ("\n".join(out.get("paths", [])) if name == "glob" else None)
@@ -940,6 +953,39 @@ async def _run_one_tool(name, args, tc_id, active_project, goal, top_k,
                 return {"id": tc_id, "name": name, "ok": out.get("ok", False), "result": result,
                         "summary": out.get("path", ""), "diff": out.get("diff"),
                         "paths": out.get("paths")}
+            if name == "propose_patch":
+                from .harness import proposals as _props
+                try:
+                    pstore = _props.ProposalStore(config.REPO_ROOT / "proposals")
+                    prop = pstore.create_proposal(
+                        workspace_id=ws.get("id") or "",
+                        workspace_root=ws["root"],
+                        edits=list((args or {}).get("edits") or []),
+                        summary=str((args or {}).get("summary") or ""),
+                        turn_id=ws["ckpt_turn"],
+                        protected_globs=ws.get("protected") or [],
+                    )
+                    n_files = len(prop.get("files") or [])
+                    n_hunks = sum(len(f.get("hunks") or []) for f in (prop.get("files") or []))
+                    return {
+                        "id": tc_id,
+                        "name": name,
+                        "ok": True,
+                        "result": (
+                            f"Staged patch proposal {prop['id']} across {n_files} file(s) "
+                            f"({n_hunks} hunk(s)). Waiting for user review and approval before writing disk."
+                        ),
+                        "summary": f"{n_files} file(s), {n_hunks} hunk(s) staged",
+                        "proposal": prop,
+                    }
+                except Exception as exc:
+                    return {
+                        "id": tc_id,
+                        "name": name,
+                        "ok": False,
+                        "result": f"ERROR: propose_patch failed: {exc}",
+                        "summary": "proposal failed",
+                    }
             if name == "task_plan":
                 out = ws["plan"].apply(args or {})
                 return {"id": tc_id, "name": name, "ok": out.get("ok", False),
@@ -1480,6 +1526,13 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
     if workspace_root:
         from .harness import env_context as _envctx
         extra_sections.append(_envctx.build(workspace_root))
+        extra_sections.append(
+            "## Code Workspace Patch Workflow\n"
+            "When proposing code edits in an attached workspace, prefer `propose_patch` "
+            "(read target files first with `read_file`, then stage a clean multi-file patch "
+            "with `propose_patch` so the developer can inspect and approve or decline each "
+            "file and hunk before writing to disk)."
+        )
     cowork_escalation_on = bool(
         allow_cowork_escalation
         and turn_id
@@ -1596,10 +1649,12 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
     if workspace_root:
         from .harness import checkpoints as _ckpt
         from .harness import plan_tool as _plan
+        from .harness import proposals as _props
         from .harness import rules as _rules
         from .harness import workspace_fs as _wfs
         tools.extend(_wfs.FILE_TOOL_SPECS)
         tools.append(_plan.PLAN_TOOL_SPEC)
+        tools.append(_props.PROPOSE_PATCH_TOOL)
         _claude = _rules.load_claude_ruleset(workspace_root)
         _reg = workspace_rules or {}
         # Protected paths (spec S5) are not filesystem-blocked -- they're generated
@@ -1617,7 +1672,9 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
             allow=list(_reg.get("allow", [])) + _claude.allow,
             deny=list(_reg.get("deny", [])) + _claude.deny,
             ask=list(_reg.get("ask", [])) + _claude.ask + _protected_ask)
-        ws = {"root": workspace_root, "read_paths": set(), "plan": _plan.Plan(),
+        ws = {"id": str(_reg.get("workspace_id") or ""),
+              "root": workspace_root, "read_paths": set(), "plan": _plan.Plan(),
+              "protected": list(_reg.get("protected", []) or []),
               "ckpt": _ckpt.CheckpointStore(config.REPO_ROOT / "checkpoints"),
               "ckpt_turn": turn_id or "adhoc"}
     # Structured clarifying questions need a live user to answer them: only offer the
@@ -2051,7 +2108,7 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
             # before the harness existed.
             if workspace_root:
                 from .harness import workspace_fs as _wfs
-                if name in (_wfs.FILE_TOOL_NAMES | {"task_plan", "bash"}):
+                if name in (_wfs.FILE_TOOL_NAMES | {"task_plan", "propose_patch", "bash"}):
                     from .harness import rules as _rules
                     _decision = _rules.gate(name, args, perm_mode, ws_ruleset)
                     if _decision == "deny":
@@ -2213,6 +2270,10 @@ async def run_turn(goal: str, history: list[dict], active_project: str | None,
                         if (workspace_root and out.get("ok")
                                 and out.get("name") in ("edit_file", "write_file")):
                             yield {"type": "checkpoint", "turn_id": ws["ckpt_turn"]}
+                        if (workspace_root and out.get("ok")
+                                and out.get("name") == "propose_patch"
+                                and out.get("proposal")):
+                            yield {"type": "patch_proposed", "proposal": out["proposal"]}
                         pending -= 1
                     else:
                         yield item  # live tool_output_delta

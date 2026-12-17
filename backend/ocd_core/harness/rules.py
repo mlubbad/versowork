@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import jsonstore
 
-READ_ONLY_TOOLS = {"read_file", "glob", "grep"}
+READ_ONLY_TOOLS = {"read_file", "glob", "grep", "propose_patch"}
 WRITE_TOOLS = {"edit_file", "write_file"}
 
 _ALIASES = {"auto": "bypass", "ask": "default"}

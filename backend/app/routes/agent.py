@@ -76,7 +76,11 @@ async def agent_turn(req: AgentTurnRequest, user: str = Depends(current_user)):
             ws_root = ws["root"]
             # Merge in the registry's protected-path globs so run_turn can generate
             # ask-rules for them (spec S5: protected paths prompt even in acceptEdits).
-            ws_rules = {**(ws.get("rules") or {}), "protected": ws.get("protected") or []}
+            ws_rules = {
+                **(ws.get("rules") or {}),
+                "protected": ws.get("protected") or [],
+                "workspace_id": req.workspace_id,
+            }
             workspace_registry.touch(req.workspace_id)
         else:
             ws_attach_failed = True

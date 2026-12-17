@@ -67,6 +67,8 @@ export type AgentEvent =
   | { type: "plan_update"; items: PlanItem[] }
   // A per-turn file checkpoint was captured -- turn_id is the restore point's id.
   | { type: "checkpoint"; turn_id: string }
+  // A staged multi-file / per-hunk patch proposal produced by `propose_patch`.
+  | { type: "patch_proposed"; proposal: PatchProposal }
   // The turn's workspace_id didn't resolve (unknown/stale) -- the turn continues without
   // folder access; the client renders this as a dismissible notice near the composer.
   | { type: "workspace_detached"; workspace_id: string; text: string }
@@ -115,3 +117,45 @@ export interface ProducedFile {
 }
 
 export type ArtifactKind = "html" | "react" | "svg" | "mermaid" | "code" | "markdown" | "csv";
+
+export interface PatchHunk {
+  id: string;
+  header: string;
+  old_start: number;
+  old_count: number;
+  new_start: number;
+  new_count: number;
+  old_lines: string[];
+  new_lines: string[];
+  diff_text: string;
+  stale?: boolean;
+}
+
+export interface PatchProposalFile {
+  file_id: string;
+  op: "modify" | "create" | "delete" | "rename";
+  path: string;
+  new_path?: string | null;
+  protected?: boolean;
+  base_sha256: string;
+  current_sha256?: string;
+  base_content: string;
+  proposed_content: string;
+  stale?: boolean;
+  stale_reason?: string;
+  hunks: PatchHunk[];
+}
+
+export interface PatchProposal {
+  id: string;
+  workspace_id: string;
+  workspace_root: string;
+  turn_id: string;
+  session_id?: string | null;
+  summary: string;
+  status: "pending" | "applied" | "declined";
+  created_at: number;
+  checkpoint_id?: string | null;
+  has_stale?: boolean;
+  files: PatchProposalFile[];
+}
