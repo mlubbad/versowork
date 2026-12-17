@@ -6,7 +6,6 @@ import json
 import subprocess
 import sys
 
-import pytest
 from app.main import app
 from fastapi.testclient import TestClient
 from ocd_core import config, llm

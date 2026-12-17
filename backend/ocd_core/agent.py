@@ -509,14 +509,23 @@ def _backoff_delay(attempt: int, retry_after: float | None = None) -> float:
 
 
 def _friendly_error(msg: str) -> str:
-    """Turn a raw provider error into a user-actionable message. Rate limits and
-    retired/end-of-life models (HTTP 410 Gone) are explained cleanly without dumping
-    raw JSON/Python dict strings into the chat timeline."""
+    """Turn a raw provider error into a user-actionable message. Rate limits, invalid
+    keys, unreachable local runtimes, timeouts, and retired models (HTTP 410 Gone) are
+    explained cleanly without dumping raw Python/JSON stack traces."""
     low = (msg or "").lower()
+    if "401" in low or "invalid api key" in low or "incorrect api key" in low or "unauthorized" in low:
+        return ("Authentication failed (HTTP 401): the API key for this provider was rejected. "
+                "Update your key in Settings -> Models & keys.")
     if "429" in low or "too many requests" in low or "rate limit" in low or "ratelimit" in low:
         return ("The model provider is rate-limiting requests right now (HTTP 429). "
                 "Wait a few seconds and try again, or switch to a different "
                 "model/provider in Settings.")
+    if "connection error" in low or "connection refused" in low or "connecterror" in low or "all connection attempts failed" in low:
+        return ("Could not connect to the model provider endpoint. If you selected a local "
+                "provider (Ollama, vLLM, LM Studio, or llama.cpp), start the local server and try again.")
+    if "timed out" in low or "timeout" in low:
+        return ("The model provider timed out before responding. Retry the turn or select "
+                "a lower-latency model.")
     if "410" in low or "end of life" in low or "no longer available" in low:
         m_match = re.search(r"model\s+['\"]([^'\"]+)['\"]", msg or "", re.IGNORECASE)
         retired = f"'{m_match.group(1)}'" if m_match else "selected"

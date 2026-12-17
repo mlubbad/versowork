@@ -31,6 +31,7 @@ class LoopbackLLMServer:
     def __init__(self, models: list[str] | None = None):
         self.models = models or ["loopback-coder-v1", "loopback-fast-v1"]
         self._queue: list[ScriptedTurn] = []
+        self._override: ScriptedTurn | None = None
         self._default_text = "Deterministic loopback response."
         self.recorded_requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -72,9 +73,15 @@ class LoopbackLLMServer:
             )
         )
 
+    def set_override(self, turn: ScriptedTurn | None) -> None:
+        with self._lock:
+            self._override = turn
+
     def _pop_turn(self, payload: dict[str, Any] | None = None) -> ScriptedTurn:
         has_tools = bool((payload or {}).get("tools"))
         with self._lock:
+            if self._override is not None:
+                return self._override
             if self._queue:
                 # If the agent runs an internal non-tool planning pass (High/Extra/Max effort)
                 # while the next scripted turn expects tool execution, emit a deterministic plan
@@ -84,7 +91,7 @@ class LoopbackLLMServer:
                 return self._queue.pop(0)
             return ScriptedTurn(text=self._default_text)
 
-    def start(self) -> "LoopbackLLMServer":
+    def start(self) -> LoopbackLLMServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -127,6 +134,8 @@ class LoopbackLLMServer:
                     ).encode("utf-8")
                     self.send_response(turn.status_code)
                     self.send_header("Content-Type", "application/json")
+                    if turn.status_code == 429:
+                        self.send_header("Retry-After", "0")
                     self.send_header("Content-Length", str(len(err)))
                     self.end_headers()
                     self.wfile.write(err)
@@ -184,7 +193,7 @@ class LoopbackLLMServer:
                         "model": model,
                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
                     }
-                    data = f"data: {json.dumps(frame, ensure_ascii=False)}\n\n".encode("utf-8")
+                    data = f"data: {json.dumps(frame, ensure_ascii=False)}\n\n".encode()
                     try:
                         self.wfile.write(data)
                         self.wfile.flush()
@@ -250,7 +259,7 @@ class LoopbackLLMServer:
             self._thread.join(timeout=3)
             self._thread = None
 
-    def __enter__(self) -> "LoopbackLLMServer":
+    def __enter__(self) -> LoopbackLLMServer:
         return self.start()
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

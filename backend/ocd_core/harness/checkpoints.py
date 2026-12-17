@@ -55,14 +55,14 @@ def compute_applied_hunks(before_text: str, after_text: str, context: int = 2) -
         ctx_after: list[str] = []
         first_change = None
         last_change = None
-        for idx, (tag, i1, i2, j1, j2) in enumerate(group):
+        for idx, (tag, _i1, _i2, _j1, _j2) in enumerate(group):
             if tag != "equal":
                 if first_change is None:
                     first_change = idx
                 last_change = idx
         if first_change is None or last_change is None:
             continue
-        for idx, (tag, i1, i2, j1, j2) in enumerate(group):
+        for idx, (_tag, i1, i2, j1, j2) in enumerate(group):
             if idx < first_change:
                 ctx_before.extend(b[j1:j2])
             elif idx > last_change:

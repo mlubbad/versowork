@@ -168,7 +168,7 @@ def test_per_hunk_selection_stale_detection_and_non_destructive_rewind(env):
 
     two_hunks_file = next(f for f in prop["files"] if f["path"] == "src/two_hunks.py")
     assert len(two_hunks_file["hunks"]) == 2
-    hunk1_id = two_hunks_file["hunks"][0]["id"]
+    assert two_hunks_file["hunks"][0]["id"] != two_hunks_file["hunks"][1]["id"]
     hunk2_id = two_hunks_file["hunks"][1]["id"]
 
     # Accept ONLY hunk 2 on two_hunks.py (rejecting hunk 1!), plus create, delete, and rename

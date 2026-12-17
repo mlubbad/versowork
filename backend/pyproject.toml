@@ -64,7 +64,7 @@ ocd = "ocd_cli.cli:main"
 [tool.setuptools]
 # Flat package: all ocd_core/*.py modules (config, integrations, agent, …) ship
 # under this one entry. A future cleanup may split integrations into a subpackage.
-packages = ["ocd_core", "ocd_core.db", "ocd_core.llm", "ocd_core.harness", "app", "app.routes", "ocd_cli"]
+packages = ["ocd_core", "ocd_core.db", "ocd_core.llm", "ocd_core.harness", "ocd_core.testing", "app", "app.routes", "ocd_cli"]
 package-dir = {"" = "."}
 
 [tool.pytest.ini_options]

@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 from . import rules as harness_rules
-from .workspace_fs import JailError, resolve_in_workspace
+from .workspace_fs import resolve_in_workspace
 
 SKIP_DIRS = frozenset({
     ".git",
