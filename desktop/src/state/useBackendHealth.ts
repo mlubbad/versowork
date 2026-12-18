@@ -7,6 +7,7 @@ import { checkBackendHealth, isTauriShell } from "../api/client";
 // probes, so a single dropped request during the shell's auto-restart doesn't flash the
 // banner; recovers on the first success. Returns true (healthy) when not in the shell.
 export const BACKEND_ONLINE_EVENT = "ocd:backend-online";
+export const BACKEND_OFFLINE_EVENT = "ocd:backend-offline";
 
 export function useBackendHealth(intervalMs = 5000): boolean {
   const [ok, setOk] = useState(true);
@@ -19,8 +20,13 @@ export function useBackendHealth(intervalMs = 5000): boolean {
       const healthy = await checkBackendHealth();
       if (!alive) return;
       const wasMissing = misses > 0;
+      const wasOffline = misses >= 2;
       misses = healthy ? 0 : misses + 1;
-      setOk(healthy || misses < 2);
+      const nowOk = healthy || misses < 2;
+      setOk(nowOk);
+      if (!nowOk && !wasOffline && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(BACKEND_OFFLINE_EVENT));
+      }
       if (healthy && (!announcedInitial || wasMissing)) {
         announcedInitial = true;
         if (typeof window !== "undefined") {

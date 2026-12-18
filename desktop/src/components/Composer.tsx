@@ -194,9 +194,12 @@ export function Composer({
   );
   // Escape hides the menu without erasing the draft; typing re-arms it.
   const [dismissed, setDismissed] = useState(false);
+  const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; images: string[] } | null>(null);
   const open = suggestions.length > 0 && !dismissed;
   const active = Math.min(sel, Math.max(0, suggestions.length - 1));
-  const canSend = (text.trim().length > 0 || attachments.length > 0 || images.length > 0) && !busy;
+  const hasPayload = text.trim().length > 0 || attachments.length > 0 || images.length > 0;
+  const canSend = hasPayload && !busy;
+  const canQueue = hasPayload && busy;
   // The workspace_detached notice, keyed by its content so a NEW notice (different
   // workspace/text) reappears even if the prior one was dismissed.
   const noticeKey = workspaceDetached ? `${workspaceDetached.workspaceId}:${workspaceDetached.text}` : null;
@@ -216,8 +219,19 @@ export function Composer({
     setTextState(initialRef.current);
     setAttachments([]);
     setImages([]);
+    setQueuedPrompt(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
+
+  // Auto-dispatch any queued follow-up message the instant the active turn settles —
+  // matching Claude Desktop & Claude Code's seamless buddy conversation flow.
+  useEffect(() => {
+    if (!busy && queuedPrompt) {
+      const next = queuedPrompt;
+      setQueuedPrompt(null);
+      onSend(next.text, next.images.length > 0 ? next.images : undefined);
+    }
+  }, [busy, queuedPrompt, onSend]);
 
   // Ctrl/Cmd+U -> attach files (contract §2 shortcut hint).
   useEffect(() => {
@@ -258,6 +272,16 @@ export function Composer({
   }, [addOpen]);
 
   function submit() {
+    if (canQueue) {
+      setQueuedPrompt({
+        text: withAttachments(text, attachments),
+        images: images.map((i) => i.dataUrl),
+      });
+      setText("");
+      setAttachments([]);
+      setImages([]);
+      return;
+    }
     if (!canSend) return;
     onSend(withAttachments(text, attachments), images.map((i) => i.dataUrl));
     setText("");
@@ -364,6 +388,42 @@ export function Composer({
         if (!busy) void addFiles(e.dataTransfer.files);
       }}
     >
+      {queuedPrompt && (
+        <div className="composer-queued-bar" role="status">
+          <span className="composer-queued-dot" aria-hidden="true" />
+          <span className="composer-queued-label">Next up:</span>
+          <span className="composer-queued-text">{queuedPrompt.text}</span>
+          {busy && (
+            <button
+              type="button"
+              className="composer-queued-act"
+              title="Interrupt current step and send immediately"
+              onClick={() => {
+                const next = queuedPrompt;
+                setQueuedPrompt(null);
+                onStop();
+                setTimeout(() => {
+                  onSend(next.text, next.images.length > 0 ? next.images : undefined);
+                }, 40);
+              }}
+            >
+              Send now
+            </button>
+          )}
+          <button
+            type="button"
+            className="composer-queued-clear"
+            aria-label="Cancel queued message"
+            title="Cancel queued message"
+            onClick={() => {
+              setText(queuedPrompt.text);
+              setQueuedPrompt(null);
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {showNotice && workspaceDetached && (
         <div className="workspace-detached-banner" role="status">
           <span>{workspaceDetached.text}</span>
@@ -849,9 +909,21 @@ export function Composer({
           </button>
         )}
         {busy ? (
-          <button className="composer-send stop" onClick={onStop} title="Stop" aria-label="Stop">
-            <span className="send-stop-glyph" aria-hidden="true" />
-          </button>
+          <>
+            {canQueue && (
+              <button
+                type="button"
+                className="composer-queue-btn"
+                onClick={submit}
+                title="Queue as next follow-up message"
+              >
+                Queue ↵
+              </button>
+            )}
+            <button className="composer-send stop" onClick={onStop} title="Stop" aria-label="Stop">
+              <span className="send-stop-glyph" aria-hidden="true" />
+            </button>
+          </>
         ) : (
           <button className="composer-send" onClick={submit} disabled={!canSend} title="Send" aria-label="Send">
             <Icon name="arrow-up" size={17} />

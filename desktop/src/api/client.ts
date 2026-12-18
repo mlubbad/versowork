@@ -222,6 +222,28 @@ export async function checkBackendHealth(timeoutMs = 4000): Promise<boolean> {
   }
 }
 
+export async function restartLocalBackend(): Promise<boolean> {
+  if (isTauriShell() && typeof window !== "undefined") {
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+      }
+    ).__TAURI_INTERNALS__;
+    if (typeof internals?.invoke === "function") {
+      try {
+        await internals.invoke("restart_backend");
+      } catch {
+        /* fall through to health poll */
+      }
+    }
+  }
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 450));
+    if (await checkBackendHealth(2500)) return true;
+  }
+  return false;
+}
+
 export interface SubscriptionStatus {
   connected: boolean;
   email?: string | null;
@@ -1249,6 +1271,60 @@ export const workspaces = {
       `/harness/workspaces/${encodeURIComponent(wid)}/git/pr-status${qs}`,
     );
   },
+};
+
+// --------------------------------------------------------------------------- #
+//  Hermes Agent import (skills, MCP servers, plugins)
+// --------------------------------------------------------------------------- #
+
+export interface HermesImportResult {
+  ok: boolean;
+  source: string;
+  kind: string;
+  skills: { ok: boolean; count: number; names: string[]; errors: string[] };
+  mcp: { ok: boolean; count: number; servers: { id: string; name: string }[]; errors: string[] };
+  plugins: { ok: boolean; count: number; names: string[]; errors: string[] };
+  error?: string;
+}
+
+export interface HermesImportBody {
+  source: string; // directory path, .zip path, git URL, or single file
+  kind: "skills" | "mcp" | "plugins" | "auto";
+}
+
+export interface HermesFileImport {
+  filename: string;
+  content: string;
+  kind: "skills" | "mcp" | "plugins" | "auto";
+}
+
+export const hermes = {
+  import: (body: HermesImportBody) =>
+    api.post<HermesImportResult>("/hermes/import", body),
+  importFile: (body: HermesFileImport) =>
+    api.post<HermesImportResult>("/hermes/import-file", body),
+  importZip: async (file: File, kind = "auto") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("kind", kind);
+    const resp = await fetch(`${BASE}/hermes/import-zip`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    });
+    if (!resp.ok) {
+      let detail = resp.statusText;
+      try {
+        detail = (await resp.json())?.detail ?? detail;
+      } catch {
+        /* keep statusText */
+      }
+      throw new ApiError(resp.status, detail);
+    }
+    return (await resp.json()) as HermesImportResult;
+  },
+  fromRepo: (url: string, kind = "auto") =>
+    api.post<HermesImportResult>("/hermes/from-repo", { url, kind }),
 };
 
 // Download a workspace file a code_execution run produced (a chart PNG, the merged CSV…).

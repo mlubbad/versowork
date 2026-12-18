@@ -39,16 +39,38 @@ struct Backend {
 fn kill_backend(app: &tauri::AppHandle) {
     let st = app.state::<Backend>();
     st.shutting_down.store(true, Ordering::SeqCst); // stop the auto-restart loop
+    reap_backend_child(&st, true);
+}
+
+fn reap_backend_child(st: &Backend, force: bool) {
     if let Some(child) = st.child.lock().ok().and_then(|mut g| g.take()) {
         #[cfg(unix)]
         {
             let pid = child.pid();
+            let sig = if force { "-KILL" } else { "-TERM" };
             let _ = std::process::Command::new("pkill")
-                .args(["-TERM", "-P", &pid.to_string()])
+                .args([sig, "-P", &pid.to_string()])
                 .status();
         }
         let _ = child.kill();
     }
+}
+
+// Force-restart a wedged backend sidecar without tearing down the main Tauri window or
+// rotating window.__OCD_API_TOKEN__. Reaps both the PyInstaller parent and worker child,
+// resets the crash budget so do_spawn_backend is never blocked, and respawns cleanly.
+#[tauri::command]
+fn restart_backend(app: tauri::AppHandle) -> bool {
+    let st = app.state::<Backend>();
+    if st.shutting_down.load(Ordering::SeqCst) {
+        return false;
+    }
+    if let Ok(mut g) = st.restarts.lock() {
+        *g = (0, None);
+    }
+    reap_backend_child(&st, true);
+    do_spawn_backend(&app);
+    true
 }
 
 // Shell behavior the frontend drives at runtime (Settings → Desktop app). Close-to-
@@ -292,7 +314,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ShellPrefs::default())
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![set_close_to_tray, get_api_token])
+        .invoke_handler(tauri::generate_handler![set_close_to_tray, get_api_token, restart_backend])
         .on_page_load(|webview, _payload| {
             if let Ok(guard) = webview.app_handle().state::<Backend>().cfg.lock() {
                 if let Some(cfg) = &*guard {

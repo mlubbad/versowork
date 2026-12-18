@@ -132,12 +132,14 @@ function AssistantBubbleImpl({
   msg,
   isLast,
   busy,
+  turnError,
   onRetry,
   onRetryWith,
   retryProvider,
   retryModel,
   onOpenArtifact,
   onAnswerQuestion,
+  onSendFollowUp,
   onFeedback,
   onBranch,
   onRestoreCheckpoint,
@@ -145,12 +147,14 @@ function AssistantBubbleImpl({
   msg: AssistantMessage;
   isLast: boolean;
   busy: boolean;
+  turnError?: string | null;
   onRetry?: () => void;
   onRetryWith?: (provider: string, model: string) => void;
   retryProvider?: string;
   retryModel?: string;
   onOpenArtifact?: (id: string) => void;
   onAnswerQuestion?: (id: string, text: string) => void;
+  onSendFollowUp?: (prompt: string) => void;
   onFeedback?: () => void;
   onBranch?: () => void;
   // Harness rewind (RewindMenu): restores a workspace's files to their state before
@@ -163,6 +167,10 @@ function AssistantBubbleImpl({
 }) {
   const answer = answerText(msg);
   const streaming = msg.blocks.some((b) => (b.kind === "answer" || b.kind === "thinking") && b.streaming);
+  const hasToolBlocks = msg.blocks.some((b) => b.kind === "tool");
+  const groupedBlocks = groupAssistantBlocks(msg.blocks);
+  const hasPendingPlan = Boolean(msg.planItems?.some((p) => p.status !== "completed"));
+  const hasToolError = msg.blocks.some((b) => b.kind === "tool" && b.status === "error");
   // Local, per-message feedback marker (visual only; nothing is sent anywhere).
   // A regenerated reply is new content, so streaming clears any prior vote.
   const [vote, setVote] = useState<"up" | "down" | null>(null);
@@ -173,15 +181,57 @@ function AssistantBubbleImpl({
   }, [streaming]);
   return (
     <div className="msg assistant">
-      {msg.blocks.map((b, i) => (
-        <BlockView key={i} block={b} busy={busy} onOpenArtifact={onOpenArtifact} onAnswerQuestion={onAnswerQuestion} />
-      ))}
-      {/* Harness workspace activity for this message, accumulated off the tool_call/
-          file_diff/plan_update/checkpoint events (see state/transcript.ts). Absent
-          entirely when the turn had no attached workspace. */}
-      {msg.toolCalls && msg.toolCalls.length > 0 && <ToolTimeline calls={msg.toolCalls} />}
+      {groupedBlocks.map((item, i) =>
+        item.kind === "tool_group" ? (
+          <BuddyToolGroup key={`tg-${item.tools[0]?.id ?? i}`} tools={item.tools} />
+        ) : (
+          <BlockView
+            key={i}
+            block={item.block}
+            busy={busy}
+            onOpenArtifact={onOpenArtifact}
+            onAnswerQuestion={onAnswerQuestion}
+          />
+        ),
+      )}
+      {/* Render standalone ToolTimeline only when tool_call events arrived without
+          per-call ToolCard blocks — prevents duplicate 14-row logs in live turns. */}
+      {!hasToolBlocks && msg.toolCalls && msg.toolCalls.length > 0 && (
+        <ToolTimeline calls={msg.toolCalls} />
+      )}
       {msg.fileDiffs?.map((d) => <FileDiffCard key={d.id} diff={d.diff} />)}
       {msg.planItems && msg.planItems.length > 0 && <PlanCard items={msg.planItems} />}
+      {isLast && !busy && !streaming && onSendFollowUp && (hasPendingPlan || turnError || hasToolError) && (
+        <div className="buddy-followup-bar" role="group" aria-label="Suggested next steps">
+          {hasPendingPlan && (
+            <>
+              <button
+                type="button"
+                className="buddy-chip primary"
+                onClick={() => onSendFollowUp("Proceed with the plan.")}
+              >
+                Proceed with plan
+              </button>
+              <button
+                type="button"
+                className="buddy-chip"
+                onClick={() => onSendFollowUp("Execute the next step and pause for my review.")}
+              >
+                Go step by step
+              </button>
+            </>
+          )}
+          {(turnError || hasToolError) && (
+            <button
+              type="button"
+              className="buddy-chip"
+              onClick={() => onSendFollowUp("Continue from where you left off.")}
+            >
+              Continue where you left off
+            </button>
+          )}
+        </div>
+      )}
       {msg.checkpointTurnId && msg.workspaceId && onRestoreCheckpoint && (
         <RewindMenu
           turnId={msg.checkpointTurnId}
@@ -259,6 +309,7 @@ export const AssistantBubble = memo(
     a.msg === b.msg &&
     a.isLast === b.isLast &&
     a.busy === b.busy &&
+    a.turnError === b.turnError &&
     // Keep the "regenerate with…" menu's current-model marker fresh when the
     // conversation's model changes (primitives, so memoization still holds).
     a.retryProvider === b.retryProvider &&
@@ -356,12 +407,27 @@ const THINKING_FOLD = 700;
 function Thinking({ block }: { block: ThinkingBlock }) {
   const [open, setOpen] = useState(block.streaming);
   const [showAll, setShowAll] = useState(false);
+  const userToggled = useRef(false);
+  useEffect(() => {
+    // Auto-fold into Claude's calm "Thought for Xs ▸" line as soon as thinking completes,
+    // unless the user manually toggled this thought open/closed.
+    if (!userToggled.current) {
+      setOpen(block.streaming);
+    }
+  }, [block.streaming]);
   const label = block.streaming ? "Thinking…" : `Thought${block.elapsed ? ` for ${block.elapsed}s` : ""}`;
   const long = !block.streaming && block.text.length > THINKING_FOLD;
   const text = long && !showAll ? block.text.slice(0, THINKING_FOLD).trimEnd() + "…" : block.text;
   return (
     <div className={`thinking ${block.streaming ? "streaming" : ""}`}>
-      <button className="thinking-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button
+        className="thinking-toggle"
+        aria-expanded={open}
+        onClick={() => {
+          userToggled.current = true;
+          setOpen((o) => !o);
+        }}
+      >
         <span className="thinking-ic" aria-hidden="true"><Icon name="clock" size={13} /></span>
         {label}
         <span className={`chev ${open ? "" : "chev-collapsed"}`} aria-hidden="true">
@@ -378,9 +444,181 @@ function Thinking({ block }: { block: ThinkingBlock }) {
           )}
         </div>
       )}
-      {!block.streaming && open && (
-        <div className="thinking-done">
-          <Icon name="check" size={13} /> Done
+    </div>
+  );
+}
+
+type GroupedAssistantItem =
+  | { kind: "single"; block: Block }
+  | { kind: "tool_group"; tools: ToolCard[] };
+
+function isRichOrInteractiveTool(b: ToolCard): boolean {
+  return (
+    b.status === "awaiting_approval" ||
+    Boolean(b.authUrl && b.status === "running") ||
+    Boolean(b.files && b.files.length > 0) ||
+    Boolean(b.table) ||
+    Boolean(b.sources && b.sources.length > 0)
+  );
+}
+
+function groupAssistantBlocks(blocks: Block[]): GroupedAssistantItem[] {
+  const out: GroupedAssistantItem[] = [];
+  let run: ToolCard[] = [];
+  const flush = () => {
+    if (run.length > 0) {
+      out.push({ kind: "tool_group", tools: run });
+      run = [];
+    }
+  };
+  for (const b of blocks) {
+    if (b.kind === "tool" && !isRichOrInteractiveTool(b)) {
+      // Skip empty/redundant task_plan tool cards since PlanCard already renders the plan cleanly.
+      run.push(b);
+    } else {
+      flush();
+      out.push({ kind: "single", block: b });
+    }
+  }
+  flush();
+  return out;
+}
+
+function extractToolTarget(t: ToolCard): string {
+  if (!t.input) return t.summary || "";
+  try {
+    const parsed = JSON.parse(t.input) as Record<string, unknown>;
+    const val =
+      parsed.path ??
+      parsed.file_path ??
+      parsed.pattern ??
+      parsed.query ??
+      parsed.url ??
+      parsed.command ??
+      parsed.goal ??
+      "";
+    if (typeof val === "string" && val.trim()) {
+      const clean = val.trim();
+      return clean.length > 58 ? `${clean.slice(0, 55)}…` : clean;
+    }
+  } catch {
+    /* non-JSON input */
+  }
+  return t.summary || "";
+}
+
+function summarizeBuddyTools(tools: ToolCard[]): { title: string; running: boolean; hasError: boolean } {
+  const runningTool = [...tools].reverse().find((t) => t.status === "running");
+  const hasError = tools.some((t) => t.status === "error");
+  if (runningTool) {
+    const target = extractToolTarget(runningTool);
+    const shortTarget = target.includes("/") ? target.split("/").pop() || target : target;
+    const base = runningTool.labelRunning || `Running ${runningTool.name}`;
+    const title =
+      shortTarget && !base.includes(shortTarget) ? `${base} · ${shortTarget}` : base;
+    return { title, running: true, hasError };
+  }
+  if (tools.length === 1) {
+    const only = tools[0];
+    const target = extractToolTarget(only);
+    const base = (only.labelDone || only.name).replace(/^Used\s+/i, "");
+    const title = target && !base.includes(target) ? `${base} · ${target}` : base;
+    return { title, running: false, hasError };
+  }
+  let reads = 0;
+  let searches = 0;
+  let edits = 0;
+  let cmds = 0;
+  let web = 0;
+  let other = 0;
+  for (const t of tools) {
+    const n = t.name.toLowerCase();
+    if (n.includes("read") || n.includes("view") || n === "list_dir" || n === "ls") reads += 1;
+    else if (n.includes("grep") || n.includes("glob") || n.includes("find")) searches += 1;
+    else if (n.includes("web_search") || n.includes("web_fetch") || n.includes("fetch")) web += 1;
+    else if (n.includes("edit") || n.includes("write") || n.includes("patch")) edits += 1;
+    else if (n.includes("bash") || n.includes("shell") || n.includes("terminal") || n.includes("exec")) cmds += 1;
+    else if (n === "task_plan") continue;
+    else other += 1;
+  }
+  const parts: string[] = [];
+  if (reads > 0) parts.push(`Explored ${reads} ${reads === 1 ? "file" : "files"}`);
+  if (searches > 0) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
+  if (web > 0) parts.push(`${web} web ${web === 1 ? "lookup" : "lookups"}`);
+  if (edits > 0) parts.push(`edited ${edits} ${edits === 1 ? "file" : "files"}`);
+  if (cmds > 0) parts.push(`ran ${cmds} ${cmds === 1 ? "command" : "commands"}`);
+  if (parts.length === 0 && other > 0) parts.push(`Completed ${other} ${other === 1 ? "step" : "steps"}`);
+  if (parts.length === 0) parts.push(`Completed ${tools.length} steps`);
+  const formatted = parts[0].charAt(0).toUpperCase() + parts[0].slice(1) + (parts.length > 1 ? `, ${parts.slice(1).join(", ")}` : "");
+  return { title: formatted, running: false, hasError };
+}
+
+function BuddyToolGroup({ tools }: { tools: ToolCard[] }) {
+  const { title, running, hasError } = summarizeBuddyTools(tools);
+  const [expanded, setExpanded] = useState(false);
+  const [openStepId, setOpenStepId] = useState<string | null>(null);
+  const erroredTool = tools.find((t) => t.status === "error" && t.error);
+
+  return (
+    <div className={`buddy-activity ${running ? "is-running" : ""} ${hasError ? "has-error" : ""}`}>
+      <button
+        type="button"
+        className="buddy-activity-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((o) => !o)}
+      >
+        <span className={`buddy-activity-dot ${running ? "pulse" : hasError ? "err" : "done"}`} aria-hidden="true" />
+        <span className="buddy-activity-title">{title}</span>
+        {tools.length > 1 && (
+          <span className="buddy-activity-count">{tools.length} steps</span>
+        )}
+        <span className={`chev ${expanded ? "" : "chev-collapsed"}`} aria-hidden="true">
+          <Icon name="chev-down" size={12} />
+        </span>
+      </button>
+      {!expanded && erroredTool?.error && (
+        <div className="buddy-activity-err-inline">{erroredTool.error}</div>
+      )}
+      {expanded && (
+        <div className="buddy-activity-list">
+          {tools.map((t) => {
+            const target = extractToolTarget(t);
+            const stepOpen = openStepId === t.id;
+            const hasPayload = Boolean(t.input || t.output || t.error);
+            const stepLabel =
+              t.status === "running"
+                ? t.labelRunning || t.name
+                : (t.labelDone || t.name).replace(/^Used\s+/i, "");
+            return (
+              <div key={t.id} className={`buddy-step status-${t.status}`}>
+                <button
+                  type="button"
+                  className="buddy-step-row"
+                  disabled={!hasPayload}
+                  aria-expanded={hasPayload ? stepOpen : undefined}
+                  onClick={() => hasPayload && setOpenStepId((cur) => (cur === t.id ? null : t.id))}
+                >
+                  <span className="buddy-step-glyph" aria-hidden="true">
+                    {t.status === "running" ? "●" : t.status === "error" ? "✗" : "✓"}
+                  </span>
+                  <span className="buddy-step-name">{stepLabel}</span>
+                  {target && <span className="buddy-step-target vw-mono">{target}</span>}
+                  {hasPayload && (
+                    <span className={`chev ${stepOpen ? "" : "chev-collapsed"}`} aria-hidden="true">
+                      <Icon name="chev-down" size={11} />
+                    </span>
+                  )}
+                </button>
+                {stepOpen && (
+                  <div className="buddy-step-detail">
+                    {t.input && <pre className="tool-input">{t.input}</pre>}
+                    {t.output && <pre className="tool-output">{t.output}</pre>}
+                    {t.error && <div className="tool-error">{t.error}</div>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

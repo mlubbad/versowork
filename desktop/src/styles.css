@@ -4527,9 +4527,443 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   }
 }
 
+/* ---- Claude App Buddy Conversation Flow & Split-View Ergonomics (SKY-1183) ---- */
+.backend-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.backend-banner-btn {
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+.backend-banner-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+.backend-banner-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.sidebar-toggle-btn {
+  margin-inline-end: 4px;
+}
+.topbar-mini-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-inline-end: 8px;
+}
+.topbar-mini-pill {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.topbar-mini-pill:hover {
+  color: var(--text);
+}
+.topbar-mini-pill.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Spacious Claude Buddy Conversation Column in Code & Split Views */
+.chat-col.code-dock {
+  width: 468px;
+  min-width: 380px;
+  max-width: 540px;
+  flex: 0 1 468px;
+}
+.workarea.with-code.has-right-split .vw-code-shell:has(.vw-code-body.compact-for-split) {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 260px;
+}
+.workarea.with-code.has-right-split .vw-code-body.compact-for-split .vw-explorer {
+  width: 228px;
+  border-inline-end: none;
+}
+.workarea.with-code.has-right-split .chat-col.code-dock {
+  flex: 1 1 440px;
+  width: auto;
+  max-width: none;
+}
+
+/* Auto-folding Thinking block — compact streaming window so thoughts never push chat off-screen */
+.thinking {
+  margin: 6px 0;
+}
+.thinking-toggle {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.thinking.streaming .thinking-body {
+  max-height: 156px;
+  overflow-y: auto;
+}
+
+/* Grouped Buddy Activity Accordion (Claude Desktop calm single-line tool summary) */
+.buddy-activity {
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.buddy-activity:hover,
+.buddy-activity:has(.buddy-activity-list) {
+  background: var(--surface);
+  border-color: var(--border);
+}
+.buddy-activity.has-error {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: var(--surface);
+}
+.buddy-activity-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+.buddy-activity-head:hover {
+  color: var(--text);
+}
+.buddy-activity.is-running .buddy-activity-head {
+  color: var(--text);
+}
+.buddy-activity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ok);
+  opacity: 0.78;
+}
+.buddy-activity-dot.err {
+  background: var(--danger);
+  opacity: 1;
+}
+.buddy-activity-dot.pulse {
+  background: var(--accent);
+  opacity: 1;
+  animation: buddy-dot-fade 1.4s ease-in-out infinite;
+}
+@keyframes buddy-dot-fade {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.38; }
+}
+.buddy-activity-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 450;
+}
+.buddy-activity-count {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.buddy-activity-head .chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+  transition: transform 0.14s ease;
+}
+.buddy-activity-head .chev.chev-collapsed {
+  transform: rotate(-90deg);
+}
+.buddy-activity-err-inline {
+  padding: 0 12px 8px 25px;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+.buddy-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+.buddy-step-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  cursor: pointer;
+}
+.buddy-step-row:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.buddy-step-row:disabled {
+  cursor: default;
+}
+.buddy-step-glyph {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ok);
+}
+.buddy-step.status-running .buddy-step-glyph {
+  color: var(--accent);
+}
+.buddy-step.status-error .buddy-step-glyph {
+  color: var(--danger);
+}
+.buddy-step-name {
+  flex: none;
+  font-weight: 500;
+  color: var(--text);
+}
+.buddy-step-target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.buddy-step-row .chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+  transition: transform 0.14s ease;
+}
+.buddy-step-row .chev.chev-collapsed {
+  transform: rotate(-90deg);
+}
+.buddy-step-detail {
+  margin: 4px 4px 6px 22px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+/* Upgraded Claude-Style Plan Card */
+.buddy-plan-wrap {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.buddy-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 6px;
+  font-size: 12px;
+}
+.buddy-plan-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.buddy-plan-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.buddy-plan-track {
+  height: 2px;
+  background: var(--surface-2);
+  margin: 0 12px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.buddy-plan-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.buddy-plan-wrap .plan-card {
+  margin: 0;
+  border: none;
+  background: transparent;
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Contextual Claude Buddy Quick-Reply Chips */
+.buddy-followup-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.buddy-chip {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.buddy-chip:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.buddy-chip.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.buddy-chip.primary:hover {
+  opacity: 0.92;
+}
+
+/* Turn Error Recovery Row */
+.turn-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.turn-error-retry {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.turn-error-retry:hover {
+  background: rgba(220, 38, 38, 0.08);
+}
+
+/* Mid-Stream Buddy Queued Follow-Up Bar */
+.composer-queued-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.composer-queued-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.composer-queued-label {
+  font-weight: 500;
+  color: var(--muted);
+  flex: none;
+}
+.composer-queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.composer-queued-act {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.composer-queued-act:hover {
+  background: var(--surface-2);
+}
+.composer-queued-clear {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.composer-queued-clear:hover {
+  color: var(--text);
+}
+.composer-queue-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.composer-queue-btn:hover {
+  border-color: var(--accent);
+}
+
 @media (max-width: 1220px) {
   .vw-preview-split,
   .vw-memory-split {
     grid-template-columns: 1fr;
   }
 }
+
