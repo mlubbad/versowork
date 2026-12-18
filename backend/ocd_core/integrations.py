@@ -1285,19 +1285,30 @@ def _result_item(title: str, url: str, snippet: str) -> dict | None:
 
 def _parse_ddg_html(html: str, n: int) -> list[dict]:
     """Extract structured results from a DuckDuckGo HTML SERP. Pure (no network) so it
-    can be unit-tested against a fixture."""
+    can be unit-tested against a fixture. Chunk-bounded so adversarial HTML can never
+    trigger quadratic regex backtracking across the full document."""
     out: list[dict] = []
-    for m in re.finditer(
-            r'result__a"[^>]*href="(.*?)".*?>(.*?)</a>.*?'
-            r'result__snippet"[^>]*>(.*?)</a>', html or "", re.DOTALL):
-        url = _clean_ddg_url(re.sub(r"<.*?>", "", m.group(1)).strip())
-        title = re.sub(r"<.*?>", "", m.group(2)).strip()
-        snippet = re.sub(r"<.*?>", "", m.group(3)).strip()
+    src = html or ""
+    marker = 'result__a"'
+    pos = 0
+    while len(out) < n:
+        idx = src.find(marker, pos)
+        if idx < 0:
+            break
+        # Bound each result window strictly so .*? never scans across the rest of the page.
+        chunk = src[idx : idx + 8192]
+        pos = idx + len(marker)
+        m_a = re.match(r'result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', chunk, re.DOTALL)
+        if not m_a:
+            continue
+        url = _clean_ddg_url(re.sub(r"<[^>]*>", "", m_a.group(1)).strip())
+        title = re.sub(r"<[^>]*>", "", m_a.group(2)).strip()
+        rest = chunk[m_a.end() :]
+        m_snip = re.search(r'result__snippet"[^>]*>(.*?)</(?:a|div|span)>', rest, re.DOTALL)
+        snippet = re.sub(r"<[^>]*>", "", m_snip.group(1)).strip() if m_snip else ""
         item = _result_item(title, url, snippet)
         if item:
             out.append(item)
-        if len(out) >= n:
-            break
     return out
 
 
@@ -1401,27 +1412,33 @@ def _parse_bing_html(html_src: str, n: int) -> list[dict]:
 
 
 def _parse_bing_rss(xml_src: str, n: int) -> list[dict]:
-    """Extract structured results from Bing RSS (`format=rss`). Pure."""
+    """Extract structured results from Bing RSS (`format=rss`). Pure and chunk-bounded."""
     import html as _h
 
     out: list[dict] = []
     seen: set[str] = set()
-    for m in re.finditer(
-        r"<item>\s*<title>(.*?)</title>\s*<link>(.*?)</link>.*?<description>(.*?)</description>.*?</item>",
-        xml_src or "",
-        re.DOTALL | re.IGNORECASE,
-    ):
-        title = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))).strip()
-        url = _unwrap_bing_url(_h.unescape(m.group(2)).strip())
+    for raw_chunk in re.split(r"</item>", xml_src or "", flags=re.IGNORECASE):
+        if len(out) >= n:
+            break
+        idx = raw_chunk.lower().find("<item")
+        if idx < 0:
+            continue
+        item_xml = raw_chunk[idx : idx + 32768]
+        m_t = re.search(r"<title[^>]*>(.*?)</title>", item_xml, re.DOTALL | re.IGNORECASE)
+        m_l = re.search(r"<link[^>]*>(.*?)</link>", item_xml, re.DOTALL | re.IGNORECASE)
+        if not m_t or not m_l:
+            continue
+        m_d = re.search(r"<description[^>]*>(.*?)</description>", item_xml, re.DOTALL | re.IGNORECASE)
+        title = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m_t.group(1)))).strip()
+        url = _unwrap_bing_url(_h.unescape(m_l.group(1)).strip())
         if not url.startswith(("http://", "https://")) or url in seen:
             continue
-        snippet = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", m.group(3)))).strip()[:300]
+        desc_raw = m_d.group(1) if m_d else ""
+        snippet = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", desc_raw))).strip()[:300]
         item = _result_item(title, url, snippet)
         if item:
             seen.add(url)
             out.append(item)
-            if len(out) >= n:
-                break
     return out
 
 
@@ -1750,39 +1767,90 @@ def _html_to_text(html_src: str) -> str:
 _WEB_FETCH_MAX_BYTES = int(os.getenv("OCD_WEB_FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
 
 
+_HEAD_META_MAX_CHARS = 262_144
+_DESC_META_KEYS = frozenset({"description", "og:description", "twitter:description"})
+
+
 def _extract_html_meta(html_src: str) -> str:
     """Extract meta description / OpenGraph / JSON-LD text from <head> before it is
-    stripped, so sparse SPA shells still surface any server-populated summary."""
+    stripped, so sparse SPA shells still surface any server-populated summary.
+
+    Implemented with stdlib HTMLParser over a bounded slice rather than DOTALL regexes:
+    multi-attribute regexes with `(.*?)` + `re.DOTALL` trigger catastrophic O(N^2)/O(N^3)
+    backtracking inside C `_sre.c` on large Next.js/Docusaurus pages while holding the
+    CPython GIL, starving uvicorn's event loop."""
     import html as _h
+    from html.parser import HTMLParser
+
+    if not html_src:
+        return ""
+
+    # Bound scanning to </head> (or the first 256 KB if </head> is absent/late so
+    # JSON-LD scripts in <head> or top-of-body are captured in strictly O(N) time).
+    head_slice = html_src[:_HEAD_META_MAX_CHARS]
+    end_head = head_slice.lower().find("</head>")
+    scan_src = head_slice[: end_head + 7] if end_head >= 0 else head_slice
 
     parts: list[str] = []
     seen: set[str] = set()
-    for pat in (
-        r'<meta[^>]+(?:name|property)\s*=\s*["\'](?:description|og:description|twitter:description)["\'][^>]+content\s*=\s*["\'](.*?)["\']',
-        r'<meta[^>]+content\s*=\s*["\'](.*?)["\'][^>]+(?:name|property)\s*=\s*["\'](?:description|og:description|twitter:description)["\']',
-    ):
-        for m in re.finditer(pat, html_src or "", re.IGNORECASE | re.DOTALL):
-            val = re.sub(r"\s+", " ", _h.unescape(m.group(1))).strip()
-            if val and val not in seen:
-                seen.add(val)
-                parts.append(val)
-    for m in re.finditer(
-        r'<script[^>]+type\s*=\s*["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        html_src or "",
-        re.IGNORECASE | re.DOTALL,
-    ):
-        with contextlib.suppress(Exception):
-            obj = json.loads(m.group(1).strip())
-            items = obj if isinstance(obj, list) else [obj]
-            for it in items:
-                if isinstance(it, dict):
-                    for key in ("description", "articleBody", "text"):
-                        v = it.get(key)
-                        if isinstance(v, str):
-                            val = re.sub(r"\s+", " ", _h.unescape(v)).strip()
-                            if val and val not in seen:
-                                seen.add(val)
-                                parts.append(val[:4000])
+
+    def _push(raw_val: str, limit: int | None = None) -> None:
+        val = re.sub(r"\s+", " ", _h.unescape(raw_val or "")).strip()
+        if limit is not None:
+            val = val[:limit]
+        if val and val not in seen:
+            seen.add(val)
+            parts.append(val)
+
+    class _HeadMetaParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=False)
+            self._in_ld_json = False
+            self._ld_chunks: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            t = tag.lower()
+            if t == "meta":
+                attr_map = {(k or "").lower(): (v or "") for k, v in attrs if k}
+                key = (attr_map.get("name") or attr_map.get("property") or "").strip().lower()
+                if key in _DESC_META_KEYS and "content" in attr_map:
+                    _push(attr_map["content"])
+            elif t == "script":
+                attr_map = {(k or "").lower(): (v or "") for k, v in attrs if k}
+                stype = attr_map.get("type", "").split(";", 1)[0].strip().lower()
+                if stype == "application/ld+json":
+                    self._in_ld_json = True
+                    self._ld_chunks = []
+
+        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag.lower() == "meta":
+                self.handle_starttag(tag, attrs)
+
+        def handle_data(self, data: str) -> None:
+            if self._in_ld_json:
+                self._ld_chunks.append(data)
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag.lower() == "script" and self._in_ld_json:
+                self._in_ld_json = False
+                raw_json = "".join(self._ld_chunks).strip()
+                self._ld_chunks = []
+                if not raw_json:
+                    return
+                with contextlib.suppress(Exception):
+                    obj = json.loads(raw_json)
+                    items = obj if isinstance(obj, list) else [obj]
+                    for it in items:
+                        if isinstance(it, dict):
+                            for key in ("description", "articleBody", "text"):
+                                v = it.get(key)
+                                if isinstance(v, str):
+                                    _push(v, limit=4000)
+
+    parser = _HeadMetaParser()
+    with contextlib.suppress(Exception):
+        parser.feed(scan_src)
+        parser.close()
     return "\n\n".join(parts)
 
 

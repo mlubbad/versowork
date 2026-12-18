@@ -1,15 +1,39 @@
-import { useBackendHealth } from "../state/useBackendHealth";
+import { useState } from "react";
 
-// A thin banner shown when the backend sidecar can't be reached. The Tauri shell
-// auto-restarts a dead sidecar, so this is usually a brief blip while it comes back; the
-// copy stays honest for the case where the restart budget is spent and the user needs to
-// relaunch. Fixed to the top so it never disturbs the app's flex layout.
+import { restartLocalBackend } from "../api/client";
+import { BACKEND_ONLINE_EVENT, useBackendHealth } from "../state/useBackendHealth";
+
+// A thin banner shown when the backend sidecar can't be reached, offering a 1-click
+// in-place sidecar restart so a wedged worker never requires quitting the app.
 export function BackendBanner() {
   const healthy = useBackendHealth();
+  const [restarting, setRestarting] = useState(false);
   if (healthy) return null;
+
+  async function handleRestart() {
+    if (restarting) return;
+    setRestarting(true);
+    try {
+      const ok = await restartLocalBackend();
+      if (ok && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(BACKEND_ONLINE_EVENT));
+      }
+    } finally {
+      setRestarting(false);
+    }
+  }
+
   return (
     <div className="backend-banner" role="alert">
-      Can’t reach the local backend — reconnecting… If this keeps happening, restart the app.
+      <span>Local backend is not responding — reconnecting automatically…</span>
+      <button
+        type="button"
+        className="backend-banner-btn"
+        disabled={restarting}
+        onClick={() => void handleRestart()}
+      >
+        {restarting ? "Restarting…" : "Restart backend"}
+      </button>
     </div>
   );
 }

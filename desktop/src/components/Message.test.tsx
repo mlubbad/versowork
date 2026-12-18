@@ -97,4 +97,75 @@ describe("AssistantBubble harness rendering", () => {
     // turn actually ran under).
     expect(onRestoreCheckpoint).toHaveBeenCalledWith("ws-1", "t1", "files");
   });
+
+  it("collapses consecutive tool cards into a single Claude-style Buddy activity summary without raw JSON or duplicate timeline", () => {
+    const tools = [
+      ...Array.from({ length: 13 }, (_, idx) => ({
+        kind: "tool" as const,
+        id: `r-${idx}`,
+        name: "read_file",
+        input: JSON.stringify({ path: `backend/file_${idx}.py` }),
+        labelRunning: "Reading file",
+        labelDone: "Used read_file",
+        icon: "file",
+        status: "done" as const,
+      })),
+      {
+        kind: "tool" as const,
+        id: "g-1",
+        name: "grep",
+        input: JSON.stringify({ pattern: "hermes" }),
+        labelRunning: "Searching codebase",
+        labelDone: "Used grep",
+        icon: "search",
+        status: "done" as const,
+      },
+    ];
+    render(
+      <AssistantBubble
+        msg={{
+          role: "assistant",
+          blocks: [...tools, { kind: "answer", text: "Ready to execute.", streaming: false }],
+          toolCalls: tools.map((t) => ({ id: t.id, name: t.name, ok: true })),
+        }}
+        isLast={true}
+        busy={false}
+      />,
+    );
+    expect(screen.getByText("Explored 13 files, 1 search")).toBeInTheDocument();
+    expect(screen.getByText("14 steps")).toBeInTheDocument();
+    // Raw JSON payloads stay hidden until the user expands a step
+    expect(screen.queryByText(/backend\/file_0\.py/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Explored 13 files, 1 search/i }));
+    expect(screen.getByText("backend/file_0.py")).toBeInTheDocument();
+  });
+
+  it("auto-folds a Thinking block when streaming completes", () => {
+    const { rerender } = render(
+      <AssistantBubble
+        msg={{
+          role: "assistant",
+          blocks: [{ kind: "thinking", phase: "", text: "Deep internal reasoning", streaming: true }],
+        }}
+        isLast={true}
+        busy={true}
+      />,
+    );
+    expect(screen.getByText("Deep internal reasoning")).toBeInTheDocument();
+    rerender(
+      <AssistantBubble
+        msg={{
+          role: "assistant",
+          blocks: [
+            { kind: "thinking", phase: "", text: "Deep internal reasoning", elapsed: 4, streaming: false },
+            { kind: "answer", text: "Here is the answer.", streaming: false },
+          ],
+        }}
+        isLast={true}
+        busy={false}
+      />,
+    );
+    expect(screen.getByText("Thought for 4s")).toBeInTheDocument();
+    expect(screen.queryByText("Deep internal reasoning")).not.toBeInTheDocument();
+  });
 });

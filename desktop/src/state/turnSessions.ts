@@ -18,6 +18,7 @@
 import { type AgentTurnRequest, replyPermission, streamTurn } from "../api/client";
 import type { AgentEvent } from "../api/events";
 import { openExternal } from "../platform";
+import { BACKEND_OFFLINE_EVENT } from "./useBackendHealth";
 import {
   answerQuestionState,
   applyEvent,
@@ -283,8 +284,36 @@ function launch(key: string, goal: string, history: ReturnType<typeof buildHisto
       }
       if (ev.type === "done" || ev.type === "error") finishTurn(key);
     },
-    () => finishTurn(key), // stream failure = turn over (partial content still saved)
+    (err?: unknown) => {
+      // Stream dropped or severed: settle any still-running tool/thinking blocks so
+      // the UI never stays frozen with a live spinner or locked Stop button.
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Connection to local backend was interrupted. Click Retry or send a message to continue.";
+      apply(key, (st) => (st.running ? applyEvent(st, { type: "error", text: msg }) : st));
+      finishTurn(key);
+    },
   );
+}
+
+// Release any wedged in-flight streams when the local backend becomes unreachable so
+// the Stop button and subagent spinners never remain locked indefinitely.
+if (typeof window !== "undefined") {
+  window.addEventListener(BACKEND_OFFLINE_EVENT, () => {
+    for (const [key, sess] of sessions.entries()) {
+      if (sess.busy) {
+        sess.ctrl?.abort();
+        apply(key, (st) =>
+          applyEvent(st, {
+            type: "error",
+            text: "Local backend stopped responding — connection reset. Click Retry once reconnected.",
+          }),
+        );
+        finishTurn(key);
+      }
+    }
+  });
 }
 
 /** Send on the active session. Returns false when refused (busy / empty). */

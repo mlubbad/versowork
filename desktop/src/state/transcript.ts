@@ -560,14 +560,31 @@ export function applyEvent(prev: TranscriptState, ev: AgentEvent): TranscriptSta
     case "workspace_detached":
       return { ...state, workspaceDetached: { workspaceId: ev.workspace_id, text: ev.text } };
 
-    case "error":
-      return { ...state, error: ev.text, running: false };
+    case "error": {
+      assistant.blocks = assistant.blocks.map((b) => {
+        if ((b.kind === "answer" || b.kind === "thinking") && b.streaming) {
+          return { ...b, streaming: false };
+        }
+        if (b.kind === "tool" && (b.status === "running" || b.status === "awaiting_approval")) {
+          return { ...b, status: "error" as const, error: b.error || ev.text };
+        }
+        return b;
+      });
+      return { ...state, error: ev.text, running: false, pendingApproval: null };
+    }
 
     case "done": {
-      // Finalize any still-streaming blocks.
-      assistant.blocks = assistant.blocks.map((b) =>
-        (b.kind === "answer" || b.kind === "thinking") && b.streaming ? { ...b, streaming: false } : b,
-      );
+      // Finalize any still-streaming blocks AND settle any orphaned running tool cards
+      // (e.g. when the user clicks Stop or a stream terminates mid-subagent).
+      assistant.blocks = assistant.blocks.map((b) => {
+        if ((b.kind === "answer" || b.kind === "thinking") && b.streaming) {
+          return { ...b, streaming: false };
+        }
+        if (b.kind === "tool" && (b.status === "running" || b.status === "awaiting_approval")) {
+          return { ...b, status: "done" as const, summary: b.summary || "Stopped" };
+        }
+        return b;
+      });
       return { ...state, running: false, pendingApproval: null };
     }
 

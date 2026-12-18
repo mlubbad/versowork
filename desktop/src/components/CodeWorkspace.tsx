@@ -50,6 +50,7 @@ export function CodeWorkspace({
   dark,
   modelLabel,
   providerLabel = "",
+  hasExternalSplit = false,
   cowork,
   onDispatchPrompt,
 }: {
@@ -58,11 +59,13 @@ export function CodeWorkspace({
   dark: boolean;
   modelLabel: string;
   providerLabel?: string;
+  hasExternalSplit?: boolean;
   cowork?: CoworkBridgeProps;
   onDispatchPrompt?: (prompt: string) => void;
 }) {
   const [repoInput, setRepoInput] = useState("");
   const [treeFilter, setTreeFilter] = useState("");
+  const [explorerOpen, setExplorerOpen] = useState(true);
   const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
   const [quickSel, setQuickSel] = useState(0);
   const [commentingHunkId, setCommentingHunkId] = useState<string | null>(null);
@@ -181,6 +184,17 @@ export function CodeWorkspace({
                   <Icon name="x" size={12} />
                 </button>
               </div>
+              <button
+                type="button"
+                className={`vw-bar-btn ${explorerOpen ? "active" : ""}`}
+                title={explorerOpen ? "Hide file explorer" : "Show file explorer"}
+                aria-label="Toggle file explorer"
+                aria-pressed={explorerOpen}
+                onClick={() => setExplorerOpen((v) => !v)}
+              >
+                <Icon name="panel" size={13} />
+                <span>Files</span>
+              </button>
               <button
                 type="button"
                 className={`vw-bar-btn ${worktreeDrawerOpen || ctrl.activeWorktree ? "active" : ""}`}
@@ -304,37 +318,9 @@ export function CodeWorkspace({
 
         <div className="vw-code-topbar-right">
           <div
-            className="vw-cap-strip"
-            title={`Capabilities for ${modelLabel}`}
-            aria-label="Model capabilities"
-          >
-            <span className={`vw-cap ${caps.chat ? "on" : "off"}`}>Chat</span>
-            <span className={`vw-cap ${caps.tool_calls ? "on" : "off"}`}>Tools</span>
-            <span className={`vw-cap ${caps.edit_review ? "on" : "off"}`}>Review</span>
-            <span
-              className={`vw-cap ${caps.inline_completion ? "on" : "off"}`}
-              title={
-                caps.inline_completion
-                  ? "Low-latency inline completion supported"
-                  : "Inline completion not supported by selected model"
-              }
-            >
-              Inline
-            </span>
-            <span
-              className={`vw-cap ${caps.embeddings ? "on" : "off"}`}
-              title={
-                caps.embeddings
-                  ? "Embeddings model"
-                  : "Semantic embeddings not provided by selected chat model"
-              }
-            >
-              Embed
-            </span>
-          </div>
-          <div
             className={`vw-live-pill phase-${ctrl.liveStatus.phase}`}
             data-testid="code-live-status"
+            title={`${modelLabel}${providerLabel ? ` (${providerLabel})` : ""} · Tools: ${caps.tool_calls ? "on" : "off"} · Review: ${caps.edit_review ? "on" : "off"}`}
           >
             <span className="vw-status-dot" aria-hidden="true" />
             <span>{ctrl.liveStatus.label}</span>
@@ -393,7 +379,7 @@ export function CodeWorkspace({
                   type="text"
                   className="vw-input"
                   aria-label="Repository folder path"
-                  placeholder="/path/to/repository"
+                  placeholder="/path/to/repository or https://github.com/owner/repo"
                   value={repoInput}
                   onChange={(e) => setRepoInput(e.target.value)}
                 />
@@ -425,9 +411,15 @@ export function CodeWorkspace({
           </div>
         </div>
       ) : (
-        <div className="vw-code-body">
-          {/* Left file explorer (auto-hidden in full-width Compare & Agents orchestration views) */}
-          {(ctrl.centerMode === "editor" || ctrl.centerMode === "review") && (
+        <div
+          className={`vw-code-body ${
+            hasExternalSplit && ctrl.centerMode === "editor" && ctrl.buffers.length === 0
+              ? "compact-for-split"
+              : ""
+          }`}
+        >
+          {/* Left file explorer (auto-hidden in full-width Compare & Agents orchestration views, or toggled via Files) */}
+          {explorerOpen && (ctrl.centerMode === "editor" || ctrl.centerMode === "review") && (
             <aside className="vw-explorer" aria-label="Workspace files">
               <div className="vw-explorer-head">
                 <input
@@ -467,7 +459,8 @@ export function CodeWorkspace({
             </aside>
           )}
 
-          {/* Center Editor / Diff Review + Bottom Test Runner */}
+          {/* Center Editor / Diff Review + Bottom Test Runner (collapses empty Monaco placeholder when an Artifact split is open so Chat retains >=460px buddy reading width) */}
+          {!(hasExternalSplit && ctrl.centerMode === "editor" && ctrl.buffers.length === 0 && !ctrl.testDrawerOpen) && (
           <div className="vw-stage-col">
             {ctrl.centerMode === "editor" ? (
               <div className="vw-editor-pane">
@@ -910,6 +903,7 @@ export function CodeWorkspace({
             {/* Unified Collapsible Bottom Workbench Dock (Terminal, Dev & Preview, Tests, Shield & Memory — Cmd+J) */}
             {ctrl.testDrawerOpen && <CodeWorkbenchDock ctrl={ctrl} />}
           </div>
+          )}
         </div>
       )}
 

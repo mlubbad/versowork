@@ -79,6 +79,10 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [drafts, setDrafts] = useState<Drafts>({});
   const [view, setView] = useState<"chat" | "code" | "cowork">("chat");
+  // Global sidebar collapses automatically in Code view (matching Claude Desktop's focused
+  // workspace ergonomics so Code + Conversation + Artifact never collide into 4 columns),
+  // while remaining one click away from the topbar toggle.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // Plan mode: the agent researches read-only and proposes a plan to approve before it
   // changes anything. Only meaningful in the interactive Chat/Code views.
   const [planMode, setPlanMode] = useState(false);
@@ -523,6 +527,11 @@ export default function App() {
   const goView = useCallback((v: "chat" | "code" | "cowork") => {
     setProjectsScreen(false);
     setView(v);
+    if (v === "code") {
+      setSidebarCollapsed(true);
+    } else if (v === "chat") {
+      setSidebarCollapsed(false);
+    }
   }, []);
 
   // Implicit Chat -> Cowork escalation (`delegate_to_cowork` tool): switch seamlessly to
@@ -788,8 +797,9 @@ export default function App() {
   const convTitle = list.find((c) => c.id === current?.cid)?.title;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <BackendBanner />
+      {!sidebarCollapsed && (
       <Sidebar
         view={view}
         onView={goView}
@@ -816,10 +826,48 @@ export default function App() {
         modelLabel={`${defaults.provider} · ${defaults.model}`}
         userName={profileName}
       />
+      )}
 
       <div className="app">
         <header className="topbar" data-tauri-drag-region>
           <div className="topbar-crumbs">
+            <button
+              type="button"
+              className={`icon-btn icon-only sidebar-toggle-btn ${!sidebarCollapsed ? "active" : ""}`}
+              title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-pressed={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsed((c) => !c)}
+            >
+              <Icon name="panel" size={15} />
+            </button>
+            {sidebarCollapsed && (
+              <div className="topbar-mini-nav" role="navigation" aria-label="Surface quick switcher">
+                <button
+                  type="button"
+                  className={`topbar-mini-pill ${view !== "code" ? "active" : ""}`}
+                  onClick={() => goView("chat")}
+                >
+                  Home
+                </button>
+                <button
+                  type="button"
+                  className={`topbar-mini-pill ${view === "code" ? "active" : ""}`}
+                  onClick={() => goView("code")}
+                >
+                  Code
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-only"
+                  title="New chat"
+                  aria-label="New chat"
+                  onClick={goNewChat}
+                >
+                  <Icon name="pencil" size={14} />
+                </button>
+              </div>
+            )}
             {projectsScreen ? (
               <span className="crumb-title-static">Projects</span>
             ) : view === "cowork" ? (
@@ -832,16 +880,18 @@ export default function App() {
               </>
             ) : view === "code" ? (
               <>
-                <button
-                  className="crumb-proj"
-                  title="Focus Code editor"
-                  onClick={() => codeStudio.setCenterMode("editor")}
-                >
-                  Code
-                </button>
+                {!sidebarCollapsed && (
+                  <button
+                    className="crumb-proj"
+                    title="Focus Code editor"
+                    onClick={() => codeStudio.setCenterMode("editor")}
+                  >
+                    Code
+                  </button>
+                )}
                 {workspace && (
                   <>
-                    <span className="crumb-sep" aria-hidden="true">/</span>
+                    {!sidebarCollapsed && <span className="crumb-sep" aria-hidden="true">/</span>}
                     <span
                       className="crumb-title-static"
                       title={codeStudio.activeWorktree?.parent_root ?? workspace.root}
@@ -1027,7 +1077,7 @@ export default function App() {
             onSwitchToChat={() => goView("chat")}
           />
         ) : (
-        <div className={`workarea ${view === "code" ? "with-code" : ""}`}>
+        <div className={`workarea ${view === "code" ? "with-code" : ""} ${openDoc || showInfo ? "has-right-split" : ""}`}>
           {view === "code" && (
             <CodeWorkspace
               ctrl={codeStudio}
@@ -1035,6 +1085,7 @@ export default function App() {
               dark={isDarkTheme}
               modelLabel={active.model}
               providerLabel={active.provider}
+              hasExternalSplit={Boolean(openDoc || showInfo)}
               onDispatchPrompt={sendWithCodeContext}
               cowork={{
                 tasks: cowork.tasks,
@@ -1123,6 +1174,7 @@ export default function App() {
                 msg={m}
                 isLast={i === lastAssistantIdx}
                 busy={busy}
+                turnError={i === lastAssistantIdx ? state.error : null}
                 onRetry={() => retryLast()}
                 // Regenerate with a different model: run this turn on the picked
                 // model AND switch the conversation forward to it (the composer
@@ -1135,13 +1187,23 @@ export default function App() {
                 retryModel={active.model}
                 onOpenArtifact={openArtifact}
                 onAnswerQuestion={answerQuestion}
+                onSendFollowUp={(prompt) => sendWithCodeContext(prompt)}
                 onFeedback={() => setFeedbackFor(current?.cid ?? "new")}
                 onBranch={canBranch ? () => void branchAt(i) : undefined}
                 onRestoreCheckpoint={restoreCheckpointFor}
               />
             ),
           )}
-          {state.error && <div className="turn-error">{state.error}</div>}
+          {state.error && (
+            <div className="turn-error">
+              <span>{state.error}</span>
+              {!busy && state.messages.length > 0 && (
+                <button type="button" className="turn-error-retry" onClick={() => retryLast()}>
+                  Retry turn
+                </button>
+              )}
+            </div>
+          )}
           {state.pendingApproval && (
             <ApprovalPrompt
               pending={state.pendingApproval}
@@ -1221,7 +1283,7 @@ export default function App() {
               onTextChange={(t) => setDrafts((d) => setDraft(d, current?.cid ?? "new", t))}
               placeholder={
                 view === "code"
-                  ? "Describe an edit, @file, ! shell cmd, /btw, or /handoff…"
+                  ? "Ask anything, @file, !cmd, or /btw…"
                   : "Write a message…"
               }
               addMenu={addMenu}
